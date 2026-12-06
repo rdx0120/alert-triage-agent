@@ -453,8 +453,8 @@ was not determined.
 - Synthetic and public data only; behaviour on real alert volumes is untested.
 - Local models are weaker at tool use than hosted frontier models; results are
   reported per backend.
-- The injection tests are hand-written and non-adaptive; they show
-  resistance to known patterns, not to a determined attacker.
+- The injection tests use hand-written, non-adaptive cases, and the findings
+  are limited to those cases.
 - The runbook similarity threshold is a starting value, not yet calibrated.
 - The Markdown summary targets CommonMark/GFM renderers. Other markup
   dialects, such as Slack mrkdwn or Jira wiki markup, parse text
