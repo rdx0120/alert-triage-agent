@@ -530,6 +530,7 @@ def test_eval_output_layout_is_pass_directories_of_files(path):
 
 
 SUMMARY_PATH = "eval/results/model-001/run-0004.summary.json"
+AUDIT_PATH = "eval/results/model-001/run-0004.audit.jsonl"
 
 
 @pytest.mark.parametrize("change, needle", [
@@ -540,7 +541,13 @@ SUMMARY_PATH = "eval/results/model-001/run-0004.summary.json"
     ({SUMMARY_PATH: json.dumps({"next_steps": [{PH1: PH1}]}).encode()}, "object key"),
     ({SUMMARY_PATH: json.dumps({"next_steps": [{"step": "<<REDACTED:url-host:x>>" + PH1}]}).encode()}, "malformed"),
     ({SUMMARY_PATH: SUMMARY.replace(b"<<", b"\\u003c<")}, "escaped or split"),
-    ({"eval/results/model-001/run-0004.audit.jsonl": AUDIT[:-2] + b', "x": "' + PH1.encode() + b'"}\n'},
+    ({SUMMARY_PATH: SUMMARY.replace(b":1>>", b":\\u0031>>")}, "escaped or split"),             # a listed one, escaped
+    ({AUDIT_PATH: AUDIT + b'{"probe":"\\u003c<REDACTED:url-host:1>>"}'}, "escaped or split"),   # last line, no LF
+    ({AUDIT_PATH: AUDIT + json.dumps({"probe": PH1}).encode()}, "differ from the items"),        # last line, no LF
+    ({AUDIT_PATH: AUDIT + b"\n" + AUDIT}, "cannot be decoded"),                                 # a blank line
+    ({"eval/results/model-001/probe.yaml": b'probe: "\\u003c<REDACTED:url-host:1>>"\n'}, "outside a JSON file"),
+    ({"eval/results/model-001/probe.yaml": b"probe: [\n"}, "cannot be decoded"),
+    ({AUDIT_PATH: AUDIT[:-2] + b', "x": "' + PH1.encode() + b'"}\n'},
      "differ from the items"),                                                                     # unlisted file
     ({"eval/results/index.json": json.dumps({"note": PH1}).encode()}, "differ from the items"),     # top level
     ({"eval/results/model-001/redactions.json": None}, "no redactions.json"),

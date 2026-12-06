@@ -1342,9 +1342,13 @@ and two limitations of the dataset were not stated at all.
 - **Placeholders:** each pass directory needs its `redactions.json`. Every
   redaction placeholder must stand, in its exact form, at a pointer that one
   of its items names, as many times as items name it there; every listed
-  placeholder must be present. A placeholder in an object key, escaped or
-  split in the raw text, or in a file no item names fails. A withheld digest
-  is a null and carries no placeholder.
+  placeholder must be present. Only the literal form counts: every
+  placeholder the decoder finds must also stand character for character in
+  the raw text, so an escape in or before one fails, whichever character it
+  hides. Every line of a JSONL file is a record, the last one too when it has
+  no final newline. A placeholder in an object key, in a file no item names,
+  or in a file that is not JSON or JSONL fails, the decoded strings of a YAML
+  file included. A withheld digest is a null and carries no placeholder.
 - **Limitations** (`evaluation/report.py`): the network sentence becomes
   "The harness restricted model endpoints to loopback, and the embedder
   loaded from a local directory. Comprehensive network isolation and traffic

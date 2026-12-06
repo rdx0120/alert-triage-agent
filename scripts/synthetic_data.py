@@ -409,35 +409,55 @@ def _placeholder_problems(path: str, data: bytes, expected: dict[str, collection
     """A file's placeholders against the items listed for it, pointer by pointer, counting each.
 
     A placeholder must be a whole string value's part, in the exact form, at a
-    listed pointer; every listed one must be there. An escaped or partial form
-    fails: the raw text must hold exactly as many placeholder starts as the
-    decoded strings. Messages name no pointer or value.
+    listed pointer; every listed one must be there. Only its literal form
+    counts: every placeholder the decoder finds must also stand, character for
+    character, in the raw text, and the raw text must hold exactly as many
+    placeholder starts as the decoded strings. So an escape anywhere in or
+    before a placeholder fails, whichever character it hides. Messages name
+    no pointer or value.
     """
     text = data.decode("utf-8", "replace")
     raw = text.count(PLACEHOLDER_START)
     if not path.endswith((".json", ".jsonl")):
-        return [f"{path}: redaction placeholder outside a JSON file"] if raw or expected else []
+        # A YAML file decodes escapes too, so a placeholder can hide behind one;
+        # its decoded strings are counted as well as its raw text.
+        try:
+            decoded = _decoded_items(path, text)
+        except DecodeError:
+            return [f"{path}: cannot be decoded, so its placeholders cannot be checked"]
+        starts = sum(v.count(PLACEHOLDER_START) for v in decoded[0]) if decoded else 0
+        return [f"{path}: redaction placeholder outside a JSON file"] if raw or starts or expected else []
     try:
         if path.endswith(".jsonl"):
-            docs = [(f"L{n}", _decoded_json(line)) for n, line in enumerate(text.split("\n")[:-1], start=1)]
+            # Every line is a record, the last one too when it has no final
+            # newline; a blank line does not decode and fails closed.
+            lines = text.split("\n")
+            if lines[-1] == "":
+                lines.pop()
+            docs = [(f"L{n}", _decoded_json(line)) for n, line in enumerate(lines, start=1)]
         else:
             docs = [("", _decoded_json(text))]
     except (ValueError, RecursionError):
         return [f"{path}: cannot be decoded, so its placeholders cannot be checked"]
     found: dict[str, collections.Counter] = {}
+    decoded_all: collections.Counter = collections.Counter()
     starts = 0
     problems = []
     for prefix, doc in docs:
         for is_key, pointer, value in _pointer_strings(doc, prefix):
             starts += value.count(PLACEHOLDER_START)
             matches = collections.Counter((m.group(1), int(m.group(2))) for m in PLACEHOLDER_RE.finditer(value))
+            decoded_all.update(matches)
             if value.count(PLACEHOLDER_START) != sum(matches.values()):
                 problems.append(f"{path}: a malformed redaction placeholder")
             if is_key and matches:
                 problems.append(f"{path}: a redaction placeholder in an object key")
             elif matches:
                 found.setdefault(pointer, collections.Counter()).update(matches)
-    if starts != raw:
+    # A literal placeholder holds no backslash, so it decodes to itself; equal
+    # counts mean every decoded placeholder is a literal one.
+    literal = collections.Counter((m.group(1), int(m.group(2))) for m in PLACEHOLDER_RE.finditer(text))
+    if starts != raw or literal != decoded_all:
         problems.append(f"{path}: a redaction placeholder is escaped or split")
     if found != expected:
         problems.append(f"{path}: redaction placeholders differ from the items redactions.json lists")
