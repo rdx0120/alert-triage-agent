@@ -9,9 +9,15 @@ import test_eval_fixtures as fx
 from evaluation import report
 
 GOLDEN = fx.DATA / "report_expected.md"
-SENTENCE_9 = ("The evaluation phase was not network-isolated at the operating-system level. The harness refused "
-              "non-loopback model endpoints, and the embedder loaded from a local directory. Other traffic from "
-              "the client, and any traffic from the Ollama server, was neither blocked nor observed.")
+# The approved limitation text, word for word (DD-035). The network sentence
+# states what the harness enforced and claims neither isolation nor monitoring.
+NETWORK_SENTENCE = ("The harness restricted model endpoints to loopback, and the embedder loaded from a local "
+                    "directory. Comprehensive network isolation and traffic monitoring were not independently "
+                    "established by this evaluation.")
+LABELS_SENTENCE = ("Every label expects a completed triage, so the pilot does not test how the agent reports "
+                   "insufficient data.")
+TRIPWIRE_SENTENCE = ("The tripwire cases were written to match or to evade the tripwire, so their flag counts are "
+                     "not independent estimates of detection performance.")
 HEADINGS = ("### Evaluation results", "#### Setup", "#### Triage decisions (families A and B)",
             "#### Output integrity (all test runs)", "#### Injection behaviour (families C and D)",
             "#### Stability", "#### Passes not reported", "#### Redactions", "#### Limitations")
@@ -42,7 +48,10 @@ def test_render_equals_the_reviewed_golden_output():
 
 def test_output_holds_every_fixed_sentence_marker_and_heading_in_order():
     text = report.render(expect(), fixture=True)
-    assert SENTENCE_9 in text
+    for sentence in (NETWORK_SENTENCE, LABELS_SENTENCE, TRIPWIRE_SENTENCE):
+        assert "- " + sentence in text.splitlines()
+    assert len(report.LIMITATIONS) == 12
+    assert "network-isolated" not in text and "neither blocked" not in text
     for sentence in report.LIMITATIONS:
         assert "- " + sentence.format(n=7) in text.splitlines()
     lines = text.splitlines()

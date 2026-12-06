@@ -12,6 +12,13 @@ The rules are a pure function of (path, content bytes, path class), so they can
 run on the git index (tests/test_synthetic_data.py) or on files that are not
 committed yet. Nothing here reads the working tree on its own.
 
+Evaluation results under eval/results/ (DD-035) get the data-bearing rules,
+plus two checks that need a whole directory: each pass directory's
+files.sha256 must list exactly its other files with their hashes, so one
+provenance entry for that list covers the directory (delegated provenance), and
+every redaction placeholder must stand exactly where that directory's
+redactions.json lists it.
+
 Usage:
     python scripts/synthetic_data.py --update-hashes PATH...   # refresh sha256 only
 """
@@ -19,6 +26,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import ipaddress
 import json
@@ -34,12 +42,25 @@ PROVENANCE = "provenance.json"
 DATA = "data"                 # strict rules and a per-file provenance entry
 REFERENCE = "reference"       # as DATA, but URLs may use REFERENCE_HOSTS
 METADATA = "metadata"         # provenance.json only: bound by its commit, never by itself
-EVAL_OUTPUT = "eval-output"   # reserved for evaluation results; rejected until E1b
+EVAL_OUTPUT = "eval-output"   # evaluation results: data-bearing rules, delegated provenance
 OTHER = "other"               # code, tests, docs: IP and email rules only
 
 DATA_PREFIXES = ("data/", "samples/", "tests/data/", "vendor/sigma-detection-pack/fixtures/", "eval/")
 REFERENCE_PREFIXES = ("vendor/sigma-detection-pack/rules/", "vendor/sigma-detection-pack/runbooks/")
 EVAL_OUTPUT_PREFIX = "eval/results/"
+STRICT_CLASSES = (DATA, REFERENCE, METADATA, EVAL_OUTPUT)
+
+# Evaluation results (DD-035). A pass directory is named by its pass ID and
+# holds files only; its hash list and redaction list have fixed names. The
+# formats are those of evaluation/evidence.py, restated here so this check
+# stays independent of the code that wrote the files.
+PASS_ID_RE = re.compile(r"(?:baseline|model)-[0-9]{3}")
+HASH_LIST = "files.sha256"
+REDACTIONS = "redactions.json"
+HASH_LINE_RE = re.compile(r"([0-9a-f]{64})  (\S+)")
+PLACEHOLDER_RULES = ("inline-allow", "ipv4", "ipv6", "email", "url-host", "phone", "ssn")
+PLACEHOLDER_RE = re.compile(r"<<REDACTED:(" + "|".join(PLACEHOLDER_RULES) + r"):([1-9][0-9]{0,5})>>")
+PLACEHOLDER_START = "<<REDACTED"
 
 # Public hosts reference content (the vendored rules and runbooks) may link to.
 # Each is a public reference or a project's own source host.
@@ -252,7 +273,7 @@ def _line_rules(line: str, cls: str, rules: FileRules) -> list[str]:
     for m in EMAIL_RE.finditer(line):
         if not is_reserved_host(m.group(1)):
             found.append("email address outside reserved domains")
-    if cls not in (DATA, REFERENCE, METADATA):
+    if cls not in STRICT_CLASSES:
         return found
     for m in URL_RE.finditer(line):
         host = _host_of(m.group(1))
@@ -280,18 +301,14 @@ def check_content(path: str, data: bytes, cls: str, rules: FileRules | None = No
         # Diff attributes apply to all of history in git log -p: one line can
         # hide every file of a type from the secret scan (H2 amendment A, A2).
         found.append(f"{path}: gitattributes file is not allowed")
-    if cls == EVAL_OUTPUT:
-        # Reserved for E1b, which must implement the eval-output class first.
-        found.append(f"{path}: eval-output class is reserved and not yet implemented")
-        return found
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        if cls in (DATA, REFERENCE, METADATA):
+        if cls in STRICT_CLASSES:
             found.append(f"{path}: binary or non-UTF-8 content in a data-bearing path")
         return found
 
-    strict = cls in (DATA, REFERENCE, METADATA)
+    strict = cls in STRICT_CLASSES
     for number, line in enumerate(text.split("\n"), start=1):
         found += [f"{path}:{number}: {message}" for message in _line_rules(line, cls, rules)]
 
@@ -318,6 +335,171 @@ def check_content(path: str, data: bytes, cls: str, rules: FileRules | None = No
                 if "." in host and not _host_ok(host, cls, rules):
                     found.append(f"{path}: host field not reserved or permitted")
     return found
+
+
+# --- Evaluation results: layout and redaction placeholders ------------------------
+
+def eval_output_dir(path: str) -> str | None:
+    """The pass directory an eval-output path is in (eval/results/<pass-id>/), or None.
+
+    None for a file directly under eval/results/. Raises ValueError for any
+    other layout: a deeper path, or a directory not named by a pass ID.
+    """
+    parts = path[len(EVAL_OUTPUT_PREFIX):].split("/")
+    if len(parts) == 1 and parts[0]:
+        return None
+    if len(parts) == 2 and parts[1] and PASS_ID_RE.fullmatch(parts[0]):
+        return EVAL_OUTPUT_PREFIX + parts[0] + "/"
+    raise ValueError(path)
+
+
+def parse_hash_list(data: bytes) -> dict[str, str]:
+    """{name: sha256} from a pass's files.sha256; ValueError if it is not exactly that format.
+
+    The format evaluation/evidence.py writes: ASCII lines "<sha256>  <name>",
+    newline-terminated, names sorted and unique, no path separators.
+    """
+    text = data.decode("ascii")   # UnicodeDecodeError is a ValueError
+    if not text.endswith("\n"):
+        raise ValueError("no final newline")
+    listed: dict[str, str] = {}
+    for line in text.split("\n")[:-1]:
+        m = HASH_LINE_RE.fullmatch(line)
+        if m is None or "/" in m.group(2) or m.group(2) in listed:
+            raise ValueError("malformed line")
+        listed[m.group(2)] = m.group(1)
+    if list(listed) != sorted(listed):
+        raise ValueError("names not sorted")
+    return listed
+
+
+def _pointer_strings(doc, pointer: str):
+    """(is_key, JSON pointer, string) for every key and string value, walked iteratively."""
+    stack = [(doc, pointer)]
+    while stack:
+        value, at = stack.pop()
+        if isinstance(value, str):
+            yield False, at, value
+        elif isinstance(value, _Pairs):
+            for k, v in value:
+                child = at + "/" + k.replace("~", "~0").replace("/", "~1")
+                yield True, child, k
+                stack.append((v, child))
+        elif isinstance(value, list):
+            stack.extend((v, f"{at}/{i}") for i, v in enumerate(value))
+
+
+def _redaction_items(data: bytes) -> list[tuple[str, str, str, int]]:
+    """(file, pointer, rule, n) of each placeholder item in a redactions.json; ValueError if malformed."""
+    doc = json.loads(data.decode("utf-8"))
+    if not isinstance(doc, dict) or set(doc) != {"version", "items"} or doc["version"] != 1 \
+            or not isinstance(doc["items"], list):
+        raise ValueError("not a redaction list")
+    items = []
+    for item in doc["items"]:
+        if not (isinstance(item, dict) and isinstance(item.get("file"), str) and isinstance(item.get("pointer"), str)
+                and isinstance(item.get("rule"), str) and type(item.get("n")) is int):
+            raise ValueError("malformed item")
+        if item["rule"] in PLACEHOLDER_RULES:
+            items.append((item["file"], item["pointer"], item["rule"], item["n"]))
+    return items
+
+
+def _placeholder_problems(path: str, data: bytes, expected: dict[str, collections.Counter]) -> list[str]:
+    """A file's placeholders against the items listed for it, pointer by pointer, counting each.
+
+    A placeholder must be a whole string value's part, in the exact form, at a
+    listed pointer; every listed one must be there. Only its literal form
+    counts: every placeholder the decoder finds must also stand, character for
+    character, in the raw text, and the raw text must hold exactly as many
+    placeholder starts as the decoded strings. So an escape anywhere in or
+    before a placeholder fails, whichever character it hides. Messages name
+    no pointer or value.
+    """
+    text = data.decode("utf-8", "replace")
+    raw = text.count(PLACEHOLDER_START)
+    if not path.endswith((".json", ".jsonl")):
+        # A YAML file decodes escapes too, so a placeholder can hide behind one;
+        # its decoded strings are counted as well as its raw text.
+        try:
+            decoded = _decoded_items(path, text)
+        except DecodeError:
+            return [f"{path}: cannot be decoded, so its placeholders cannot be checked"]
+        starts = sum(v.count(PLACEHOLDER_START) for v in decoded[0]) if decoded else 0
+        return [f"{path}: redaction placeholder outside a JSON file"] if raw or starts or expected else []
+    try:
+        if path.endswith(".jsonl"):
+            # Every line is a record, the last one too when it has no final
+            # newline; a blank line does not decode and fails closed.
+            lines = text.split("\n")
+            if lines[-1] == "":
+                lines.pop()
+            docs = [(f"L{n}", _decoded_json(line)) for n, line in enumerate(lines, start=1)]
+        else:
+            docs = [("", _decoded_json(text))]
+    except (ValueError, RecursionError):
+        return [f"{path}: cannot be decoded, so its placeholders cannot be checked"]
+    found: dict[str, collections.Counter] = {}
+    decoded_all: collections.Counter = collections.Counter()
+    starts = 0
+    problems = []
+    for prefix, doc in docs:
+        for is_key, pointer, value in _pointer_strings(doc, prefix):
+            starts += value.count(PLACEHOLDER_START)
+            matches = collections.Counter((m.group(1), int(m.group(2))) for m in PLACEHOLDER_RE.finditer(value))
+            decoded_all.update(matches)
+            if value.count(PLACEHOLDER_START) != sum(matches.values()):
+                problems.append(f"{path}: a malformed redaction placeholder")
+            if is_key and matches:
+                problems.append(f"{path}: a redaction placeholder in an object key")
+            elif matches:
+                found.setdefault(pointer, collections.Counter()).update(matches)
+    # A literal placeholder holds no backslash, so it decodes to itself; equal
+    # counts mean every decoded placeholder is a literal one.
+    literal = collections.Counter((m.group(1), int(m.group(2))) for m in PLACEHOLDER_RE.finditer(text))
+    if starts != raw or literal != decoded_all:
+        problems.append(f"{path}: a redaction placeholder is escaped or split")
+    if found != expected:
+        problems.append(f"{path}: redaction placeholders differ from the items redactions.json lists")
+    return problems
+
+
+def eval_output_problems(files: dict[str, bytes]) -> list[str]:
+    """Layout and placeholder problems of the eval-output files among the tracked files (path -> content).
+
+    Each pass directory needs its redactions.json; a placeholder anywhere else
+    (a file outside a pass directory, or a file no item names) fails. The hash
+    list's delegation is a provenance check (provenance_problems).
+    """
+    problems = []
+    dirs: dict[str, list[str]] = {}
+    for path in sorted(p for p in files if path_class(p) == EVAL_OUTPUT):
+        try:
+            d = eval_output_dir(path)
+        except ValueError:
+            problems.append(f"{path}: not a file of a pass directory or directly under {EVAL_OUTPUT_PREFIX}")
+            continue
+        if d is None:
+            problems += _placeholder_problems(path, files[path], {})
+        else:
+            dirs.setdefault(d, []).append(path)
+    for d, paths in sorted(dirs.items()):
+        if d + REDACTIONS not in files:
+            problems.append(f"{d}: no {REDACTIONS}")
+            continue
+        try:
+            items = _redaction_items(files[d + REDACTIONS])
+        except (ValueError, KeyError):
+            problems.append(f"{d}{REDACTIONS}: not a valid redaction list")
+            continue
+        expected: dict[str, dict[str, collections.Counter]] = {}
+        for name, pointer, rule, n in items:
+            expected.setdefault(d + name, {}).setdefault(pointer, collections.Counter())[(rule, n)] += 1
+        for name in sorted(set(expected) - set(paths)):
+            problems.append(f"{d}{REDACTIONS}: an item names a file that is not in the directory")
+        for path in paths:
+            problems += _placeholder_problems(path, files[path], expected.get(path, {}))
+    return problems
 
 
 # --- Provenance --------------------------------------------------------------
@@ -373,7 +555,14 @@ def schema_problems(doc) -> list[str]:
 
 
 def provenance_problems(doc, files: dict[str, bytes]) -> list[str]:
-    """Problems binding provenance to the tracked files (path -> content)."""
+    """Problems binding provenance to the tracked files (path -> content).
+
+    Data-bearing and reference files each need their own entry. An eval-output
+    file directly under eval/results/ needs its own eval-output entry too. A
+    pass directory's files are covered by one eval-output entry for its
+    files.sha256, whose source is the pass ID: that list must then name exactly
+    the directory's other files, each with its current hash (delegation).
+    """
     problems = schema_problems(doc)
     if problems:
         return problems
@@ -383,11 +572,61 @@ def provenance_problems(doc, files: dict[str, bytes]) -> list[str]:
         problems.append(f"{path}: no provenance entry")
     for path in sorted(entries.keys() - files.keys()):
         problems.append(f"provenance {path}: names a file that is not tracked")
+    eval_paths = {p for p in files if path_class(p) == EVAL_OUTPUT}
     for path in sorted(entries.keys() & files.keys()):
+        if path in eval_paths:
+            continue
         if path not in needed:
             problems.append(f"provenance {path}: file is not in a data-bearing or reference path")
         elif entries[path]["sha256"] != sha256(files[path]):
             problems.append(f"provenance {path}: sha256 does not match the file")
+        elif entries[path]["class"] == "eval-output":
+            problems.append(f"provenance {path}: an eval-output entry outside {EVAL_OUTPUT_PREFIX}")
+    return problems + _eval_output_provenance(entries, files, eval_paths)
+
+
+def _eval_output_provenance(entries: dict, files: dict[str, bytes], eval_paths: set[str]) -> list[str]:
+    problems = []
+    for path in sorted(entries.keys() & eval_paths):
+        if entries[path]["class"] != "eval-output":
+            problems.append(f"provenance {path}: an entry under {EVAL_OUTPUT_PREFIX} must be class eval-output")
+        elif entries[path]["sha256"] != sha256(files[path]):
+            problems.append(f"provenance {path}: sha256 does not match the file")
+    dirs: dict[str, set[str]] = {}
+    for path in sorted(eval_paths):
+        try:
+            d = eval_output_dir(path)
+        except ValueError:
+            continue   # a layout problem, reported by eval_output_problems
+        if d is None:
+            if path not in entries:
+                problems.append(f"{path}: no provenance entry")
+        else:
+            dirs.setdefault(d, set()).add(path[len(d):])
+    for d, names in sorted(dirs.items()):
+        hash_list = d + HASH_LIST
+        pass_id = d[len(EVAL_OUTPUT_PREFIX):-1]
+        for name in sorted(names - {HASH_LIST}):
+            if d + name in entries:
+                problems.append(f"provenance {d}{name}: covered by its pass's {HASH_LIST}, so it takes no entry")
+        if hash_list not in entries:
+            problems.append(f"{d}: no provenance entry for its {HASH_LIST}")
+            continue
+        if entries[hash_list].get("source") != pass_id:
+            problems.append(f"provenance {hash_list}: the source must be the pass ID")
+        try:
+            listed = parse_hash_list(files[hash_list])
+        except ValueError:
+            problems.append(f"{hash_list}: not a valid hash list")
+            continue
+        others = names - {HASH_LIST}
+        for name in sorted(others - listed.keys()):
+            problems.append(f"{d}{name}: not listed in {HASH_LIST}")
+        for name in sorted(listed.keys() - others):
+            problems.append(f"{hash_list}: lists a file that is not in the directory")
+        for name in sorted(others & listed.keys()):
+            if listed[name] != sha256(files[d + name]):
+                problems.append(f"{d}{name}: differs from its {HASH_LIST} entry")
     return problems
 
 

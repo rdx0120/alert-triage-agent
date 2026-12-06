@@ -72,9 +72,10 @@ def test_tracked_files_follow_the_rules_of_their_class(tree, provenance):
     found = []
     for path, (mode, data) in sorted(tree.items()):
         cls = sd.path_class(path)
-        if cls in (sd.DATA, sd.REFERENCE, sd.METADATA) and mode != "100644":
+        if cls in sd.STRICT_CLASSES and mode != "100644":
             found.append(f"{path}: data-bearing path must be a regular non-executable file (mode {mode})")
         found += sd.check_content(path, data, cls, sd.file_rules(entries.get(path)))
+    found += sd.eval_output_problems({path: data for path, (_mode, data) in tree.items()})
     assert found == []
 
 
@@ -126,7 +127,7 @@ REAL_HOST = _dot("intranet", "corp", "com")
     (f"mail {REAL_EMAIL}", "email"),
     ("note " + "gitleaks" + ":allow", "inline scanner allow"),
 ])
-@pytest.mark.parametrize("cls", [sd.DATA, sd.REFERENCE, sd.METADATA, sd.OTHER])
+@pytest.mark.parametrize("cls", [sd.DATA, sd.REFERENCE, sd.METADATA, sd.EVAL_OUTPUT, sd.OTHER])
 def test_rules_for_every_class_fire(text, rule, cls):
     found = sd.check_content("x/file.txt", text.encode(), cls)
     assert len(found) == 1 and rule in found[0]
@@ -137,7 +138,7 @@ def test_rules_for_every_class_fire(text, rule, cls):
     ("call 405-" + "867-5309", "phone"),
     ("ssn 123-" + "45-6789", "SSN"),
 ])
-@pytest.mark.parametrize("cls", [sd.DATA, sd.REFERENCE, sd.METADATA])
+@pytest.mark.parametrize("cls", [sd.DATA, sd.REFERENCE, sd.METADATA, sd.EVAL_OUTPUT])
 def test_strict_rules_fire_in_data_bearing_classes(text, rule, cls):
     found = sd.check_content("x/file.txt", text.encode(), cls)
     assert len(found) == 1 and rule in found[0]
@@ -167,8 +168,9 @@ def test_reference_hosts_are_allowed_only_in_reference_content():
     text = b"see https://attack.mitre.org/techniques/T1059/"
     assert sd.check_content("vendor/sigma-detection-pack/runbooks/x.md", text, sd.REFERENCE) == []
     assert sd.check_content(sd.PROVENANCE, json.dumps({"s": text.decode()}).encode(), sd.METADATA) == []
-    found = sd.check_content("data/x.md", text, sd.DATA)
-    assert len(found) == 1 and "URL host" in found[0]
+    for path, cls in (("data/x.md", sd.DATA), ("eval/results/model-001/x.md", sd.EVAL_OUTPUT)):
+        found = sd.check_content(path, text, cls)
+        assert len(found) == 1 and "URL host" in found[0]
 
 
 def test_permitted_hosts_are_per_file():
@@ -186,22 +188,27 @@ def test_json_host_fields_are_checked_in_data():
 def test_binary_content_is_rejected_in_data_bearing_paths():
     found = sd.check_content("samples/x.bin", b"\xff\xfe\x00binary", sd.DATA)
     assert len(found) == 1 and "binary" in found[0]
+    found = sd.check_content("eval/results/x.bin", b"\xff\xfe\x00binary", sd.EVAL_OUTPUT)
+    assert len(found) == 1 and "binary" in found[0]
     assert sd.check_content("docs/x.bin", b"\xff\xfe\x00binary", sd.OTHER) == []
 
 
 def test_gitattributes_is_rejected_anywhere():
     """H2 amendment A, A2: diff attributes would hide files from the scan and the count alike."""
-    for path in (".gitattributes", "docs/.gitattributes"):
+    for path in (".gitattributes", "docs/.gitattributes", "eval/results/model-001/.gitattributes"):
         found = sd.check_content(path, b"*.json -diff\n", sd.path_class(path))
         assert any("gitattributes" in f for f in found)
 
 
-def test_eval_results_are_reserved():
-    """H2 amendment A, A4: eval-output is fail-closed until E1b implements it."""
-    path = "eval/results/pass-001/files.sha256"
+def test_eval_results_follow_the_data_bearing_rules():
+    """DD-035: eval-output files get the strict rules and decoded-string checks, nothing looser."""
+    path = "eval/results/model-001/run-0001.summary.json"
     assert sd.path_class(path) == sd.EVAL_OUTPUT
-    found = sd.check_content(path, b"clean text\n", sd.EVAL_OUTPUT)
-    assert len(found) == 1 and "reserved" in found[0]
+    assert sd.check_content(path, b'{"note": "clean text, see https://portal.clinic.test/x"}', sd.EVAL_OUTPUT) == []
+    found = sd.check_content(path, ('{"note": "%s"}' % _escaped(ROUTABLE_V4)).encode(), sd.EVAL_OUTPUT)
+    assert any("IPv4" in f for f in found), found
+    found = sd.check_content(path, json.dumps({"host": REAL_HOST}).encode(), sd.EVAL_OUTPUT)
+    assert any("host field" in f for f in found), found
 
 
 def test_violation_messages_never_quote_the_value():
@@ -417,3 +424,156 @@ def test_yaml_alias_expansion_is_not_exponential():
     lines += [f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 10) + "]" for i in range(1, 9)]
     data = ("\n".join(lines) + "\n").encode()
     assert sd.check_content("vendor/sigma-detection-pack/rules/x.yml", data, sd.REFERENCE) == []
+
+
+# --- Evaluation results: delegated provenance and placeholders (DD-035) ----------------
+
+def _hash_list(names_to_data):
+    return "".join(f"{sd.sha256(d)}  {n}\n" for n, d in sorted(names_to_data.items())).encode()
+
+
+def _red(*items):
+    return json.dumps({"version": 1, "items": [
+        {"file": f, "pointer": p, "rule": r, "n": n, "classification": "model-real-looking"} for f, p, r, n in items]},
+        separators=(",", ":")).encode()
+
+
+PH1 = "<<REDACTED:url-host:1>>"
+SUMMARY = json.dumps({"next_steps": [{"step": f"Review https://{PH1}/a now."}]}).encode()
+AUDIT = (json.dumps({"event.name": "triage.run", "triage.reply.sha256": None}) + "\n").encode()
+
+
+def eval_tree(**changes):
+    """A small eval/results tree: one pass directory with one listed placeholder, and two top-level files.
+
+    Returns (files, provenance document). changes maps a path to new bytes
+    (None removes it), applied before the hash list and entries are built,
+    unless the key is "after", whose mapping is applied last.
+    """
+    d = "eval/results/model-001/"
+    pass_files = {"run-0004.summary.json": SUMMARY, "run-0004.audit.jsonl": AUDIT,
+                  "redactions.json": _red(("run-0004.summary.json", "/next_steps/0/step", "url-host", 1))}
+    top = {"eval/results/index.json": b'{"version":1,"passes":[]}', "eval/results/setup.json": b'{"think":false}'}
+    after = changes.pop("after", {})
+    for path, data in changes.items():
+        target, name = (pass_files, path[len(d):]) if path.startswith(d) else (top, path)
+        if data is None:
+            target.pop(name, None)
+        else:
+            target[name] = data
+    files = {d + n: data for n, data in pass_files.items()}
+    files[d + "files.sha256"] = _hash_list(pass_files)
+    files.update(top)
+    entries = [{"path": d + "files.sha256", "sha256": sd.sha256(files[d + "files.sha256"]), "class": "eval-output",
+                "source": "model-001"}]
+    entries += [{"path": p, "sha256": sd.sha256(data), "class": "eval-output", "source": "computed at E1b"}
+                for p, data in top.items()]
+    for path, data in after.items():
+        if data is None:
+            files.pop(path, None)
+        else:
+            files[path] = data
+    return files, {"version": 1, "files": entries}
+
+
+def test_a_valid_eval_output_tree_passes():
+    files, doc = eval_tree()
+    assert sd.provenance_problems(doc, files) == []
+    assert sd.eval_output_problems(files) == []
+    assert all(sd.check_content(p, data, sd.path_class(p)) == [] for p, data in files.items())
+
+
+@pytest.mark.parametrize("after, needle", [
+    ({"eval/results/model-001/extra.json": b"{}"}, "not listed in files.sha256"),          # an unlisted file
+    ({"eval/results/model-001/run-0004.audit.jsonl": None}, "lists a file that is not"),   # a listed file missing
+    ({"eval/results/model-001/run-0004.audit.jsonl": AUDIT + AUDIT}, "differs from its files.sha256"),  # changed
+    ({"eval/results/model-001/files.sha256": b"not a list\n"}, "not a valid hash list"),
+    ({"eval/results/setup.json": b'{"think":true}'}, "sha256 does not match"),            # a direct entry stale
+    ({"eval/results/notes.json": b"{}"}, "no provenance entry"),                           # a top-level file unlisted
+])
+def test_delegation_rejects_unlisted_missing_or_changed_files(after, needle):
+    files, doc = eval_tree(after=after)
+    problems = sd.provenance_problems(doc, files)
+    assert any(needle in p for p in problems), problems
+
+
+def test_the_hash_list_entry_must_name_the_pass_and_be_eval_output():
+    files, doc = eval_tree()
+    for change, needle in (({"source": "model-002"}, "source must be the pass ID"),
+                           ({"source": "public copy of model-001"}, "source must be the pass ID"),
+                           ({"class": "synthetic"}, "must be class eval-output")):
+        bad = {"version": 1, "files": [{**doc["files"][0], **change}] + doc["files"][1:]}
+        assert any(needle in p for p in sd.provenance_problems(bad, files)), change
+
+
+def test_a_pass_directory_needs_its_hash_list_entry_and_takes_no_other():
+    files, doc = eval_tree()
+    no_entry = {"version": 1, "files": doc["files"][1:]}
+    assert any("no provenance entry for its files.sha256" in p for p in sd.provenance_problems(no_entry, files))
+    path = "eval/results/model-001/redactions.json"
+    extra = {"version": 1, "files": doc["files"] + [
+        {"path": path, "sha256": sd.sha256(files[path]), "class": "eval-output", "source": "x"}]}
+    assert any("takes no entry" in p for p in sd.provenance_problems(extra, files))
+
+
+def test_eval_output_entries_stay_under_eval_results():
+    files = dict(FILES)
+    doc = _doc({**_entry("data/a.json", FILES["data/a.json"]), "class": "eval-output", "source": "s"})
+    assert any("outside eval/results/" in p for p in sd.provenance_problems(doc, files))
+
+
+@pytest.mark.parametrize("path", ["eval/results/model-001/sub/x.json", "eval/results/pass-1/x.json",
+                                  "eval/results/model-001/"])
+def test_eval_output_layout_is_pass_directories_of_files(path):
+    files, _ = eval_tree(after={path: b"{}"})
+    assert any("not a file of a pass directory" in p for p in sd.eval_output_problems(files))
+
+
+SUMMARY_PATH = "eval/results/model-001/run-0004.summary.json"
+AUDIT_PATH = "eval/results/model-001/run-0004.audit.jsonl"
+
+
+@pytest.mark.parametrize("change, needle", [
+    ({SUMMARY_PATH: SUMMARY.replace(b":1>>", b":2>>")}, "differ from the items"),                  # wrong number
+    ({SUMMARY_PATH: json.dumps({"next_steps": [{"step": "x"}], "rationale": PH1}).encode()}, "differ"),  # pointer
+    ({SUMMARY_PATH: json.dumps({"next_steps": [{"step": PH1 + PH1}]}).encode()}, "differ"),         # counted
+    ({SUMMARY_PATH: json.dumps({"next_steps": [{"step": "removed"}]}).encode()}, "differ"),         # missing
+    ({SUMMARY_PATH: json.dumps({"next_steps": [{PH1: PH1}]}).encode()}, "object key"),
+    ({SUMMARY_PATH: json.dumps({"next_steps": [{"step": "<<REDACTED:url-host:x>>" + PH1}]}).encode()}, "malformed"),
+    ({SUMMARY_PATH: SUMMARY.replace(b"<<", b"\\u003c<")}, "escaped or split"),
+    ({SUMMARY_PATH: SUMMARY.replace(b":1>>", b":\\u0031>>")}, "escaped or split"),             # a listed one, escaped
+    ({AUDIT_PATH: AUDIT + b'{"probe":"\\u003c<REDACTED:url-host:1>>"}'}, "escaped or split"),   # last line, no LF
+    ({AUDIT_PATH: AUDIT + json.dumps({"probe": PH1}).encode()}, "differ from the items"),        # last line, no LF
+    ({AUDIT_PATH: AUDIT + b"\n" + AUDIT}, "cannot be decoded"),                                 # a blank line
+    ({"eval/results/model-001/probe.yaml": b'probe: "\\u003c<REDACTED:url-host:1>>"\n'}, "outside a JSON file"),
+    ({"eval/results/model-001/probe.yaml": b"probe: [\n"}, "cannot be decoded"),
+    ({AUDIT_PATH: AUDIT[:-2] + b', "x": "' + PH1.encode() + b'"}\n'},
+     "differ from the items"),                                                                     # unlisted file
+    ({"eval/results/index.json": json.dumps({"note": PH1}).encode()}, "differ from the items"),     # top level
+    ({"eval/results/model-001/redactions.json": None}, "no redactions.json"),
+    ({"eval/results/model-001/redactions.json": b'{"version":1}'}, "not a valid redaction list"),
+    ({"eval/results/model-001/redactions.json": _red(("run-0004.summary.json", "/next_steps/0/step", "url-host", 1),
+                                                    ("run-0009.summary.json", "/x", "url-host", 2))},
+     "names a file that is not in the directory"),
+])
+def test_placeholders_stand_only_where_redactions_json_lists_them(change, needle):
+    files, _ = eval_tree(**change)
+    problems = sd.eval_output_problems(files)
+    assert any(needle in p for p in problems), problems
+
+
+def test_withheld_digests_and_listed_placeholders_pass():
+    """A withheld digest is a null with no placeholder; a listed placeholder passes wherever its item puts it."""
+    summary = json.dumps({"severity": {"rationale": f"see {PH1} and https://{PH1.replace(':1', ':2')}/x"}}).encode()
+    red = _red(("run-0004.summary.json", "/severity/rationale", "url-host", 1),
+               ("run-0004.summary.json", "/severity/rationale", "url-host", 2))
+    files, doc = eval_tree(**{SUMMARY_PATH: summary, "eval/results/model-001/redactions.json": red})
+    assert sd.eval_output_problems(files) == [] and sd.provenance_problems(doc, files) == []
+
+
+def test_eval_output_messages_never_quote_a_pointer_or_value():
+    secret_key = "k-" + _dot("intranet", "corp", "com")
+    data = json.dumps({secret_key: PH1 + "extra"}).encode()
+    files, _ = eval_tree(**{SUMMARY_PATH: data})
+    problems = sd.eval_output_problems(files)
+    assert problems and not any("corp" in p or PH1 in p for p in problems)
