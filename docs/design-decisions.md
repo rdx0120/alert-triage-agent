@@ -1368,3 +1368,55 @@ publication's own scans and redaction checks stay the first control. The
 README block rendered with this `report.py` differs from one rendered by the
 evaluated commit only in its limitations list; the scorer and every
 evaluation input are unchanged.
+
+## DD-036: The pilot's results are published as measured, with tests that recompute them
+
+**Context.** Both passes of the evaluation pilot completed at the frozen
+commit (DD-034). Publishing them has to keep three things checkable by
+anyone with the repository: that the published files are the ones the
+scorer read, that the published numbers follow from them under the frozen
+scorer, and that the evaluated commit was fixed before any pass. The record
+of that commit was written to the pull request that merged the dataset, and
+the passes' own records name it, but no file in the repository ties those
+together. One server error during the model pass also needs to be stated
+without changing any evidence.
+
+**Decision.**
+- **Results:** `eval/results/` holds the two public pass copies, byte for
+  byte, with `index.json`, `setup.json` and `results.json`, under the
+  `eval-output` rules (DD-035). A test requires exactly the 467 expected
+  paths: for each pass, its environment, ledger, redaction list and hash
+  list, and three files for every position in `eval/order.json`.
+- **Reproduction:** a test recomputes `results.json` with
+  `evaluation/scorer.py` from the committed copies and the committed
+  dataset, and requires byte equality. Another re-derives `setup.json` from
+  the manifest. A third requires the README block between the markers to
+  equal `evaluation/report.py`'s rendering of `results.json`. A change to the
+  scorer or the report therefore fails CI until the results are recomputed
+  and reviewed.
+- **Frozen inputs:** a test requires every file the manifest lists under
+  `eval/`, and the scorer's own sources, to equal their manifest entries,
+  and the manifest to hash to the value the passes recorded.
+- **Preregistration:** `eval/preregistration.json` is written after the
+  passes and says so. It records the evaluated commit, its tree and parent,
+  the manifest's SHA-256, the server-side times of the pull request's merge,
+  the CI run on that commit and the comment that recorded it, and each
+  pass's start time. A test reads the manifest at the evaluated commit with
+  `git show` and requires its hash, requires the commit's tree, and requires
+  every recorded time to precede every pass start. CI checks out the full
+  history so that this test always runs; it fails, and never skips, when the
+  commit is absent.
+- **The server error** is stated in one fixed note beside the block: which
+  run it is attributed to, that the run was scored as produced, and that its
+  cause was not determined. The block already counts it.
+
+**Consequences.** The published numbers are reproducible from the
+repository alone, and any later change to the scorer, the report, the
+dataset or the published files shows up as a failing test rather than as a
+silent difference. The preregistration file is evidence about earlier
+records, not a record made before the passes: its strength rests on the
+server-side times it cites, which a reader can check on GitHub. The
+recomputation shows that the published files give the published numbers; it
+does not re-run the model, and it cannot show that the redacted text was
+the model's exact output. The pilot's limitations are those printed in the
+block.
