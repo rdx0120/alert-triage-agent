@@ -609,6 +609,8 @@ tests and CI, no model is loaded at all.
 - Controls:
   - [test] Every file in the git index follows the synthetic-data rules of its path class, on raw lines and on every decoded JSON, JSONL and YAML string, every value of a repeated key included; undecodable files fail: `tests/test_synthetic_data.py::test_tracked_files_follow_the_rules_of_their_class`, `tests/test_synthetic_data.py::test_escaped_values_in_json_are_decoded_and_checked`, `tests/test_synthetic_data.py::test_an_earlier_value_of_a_repeated_key_is_still_checked`, `tests/test_synthetic_data.py::test_undecodable_structured_files_fail_closed_without_raising`
   - [test] Every data-bearing and reference file has an exact provenance entry bound by its content SHA-256 (DD-028): `tests/test_synthetic_data.py::test_every_data_bearing_file_has_an_exact_provenance_entry`, `tests/test_synthetic_data.py::test_provenance_problems_are_reported`
+  - [test] Published evaluation results get the data-bearing rules; each pass directory is bound to its hash list, whose provenance source is the pass ID, and a redaction placeholder may stand only where the pass's redaction list puts it (DD-035): `tests/test_synthetic_data.py::test_eval_results_follow_the_data_bearing_rules`, `tests/test_synthetic_data.py::test_delegation_rejects_unlisted_missing_or_changed_files`, `tests/test_synthetic_data.py::test_placeholders_stand_only_where_redactions_json_lists_them`
+  - [test] `eval/results/` holds exactly the paths the frozen run order implies, each pass equal to its hash list (DD-036): `tests/test_published_results.py::test_exactly_the_expected_467_paths_are_published`, `tests/test_published_results.py::test_each_pass_directory_is_exactly_its_hash_list`
   - [test] The secret scan's argument list, environment, configuration, ignore format, expected commit count and CI job are fixed, and their fail-closed paths are tested with a fake scanner: `tests/test_secret_scan.py::test_gitleaks_args_are_exact`, `tests/test_secret_scan.py::test_scan_environment_is_exact`, `tests/test_secret_scan.py::test_repository_configuration_is_the_approved_one`, `tests/test_secret_scan.py::test_expected_commits_rows`, `tests/test_secret_scan.py::test_binary_entry_fails_closed`, `tests/test_secret_scan.py::test_secrets_job_is_read_only_and_full_depth`
   - [config] The `secrets` CI job scans every reachable commit, merges included, with gitleaks v8.30.1 verified by SHA-256, after synthetic controls C1 to C14 prove detection, history and merge coverage and that no suppression applies; its commit count must equal one computed independently from git (DD-028): `.github/workflows/ci.yml`, `scripts/secret_scan.py`
   - [policy] Synthetic or public data only, and never secrets, `.env` or `logs/` (`CLAUDE.md`, hard rule 1 and Conventions).
@@ -631,7 +633,12 @@ tests and CI, no model is loaded at all.
   scanned only after it lands; making the job required is a pending owner
   setting. GitHub's generic (non-provider) secret patterns are disabled;
   enabling them is a pending owner setting. Developer machines are not
-  covered.
+  covered. The published evaluation results were scanned with gitleaks and
+  these pattern rules before publication; flagged values in model free text
+  were redacted, and audit-line digests were withheld. Pattern rules cannot
+  show that the remaining text holds no real data. The repository checks
+  literal redaction placeholders throughout `eval/results/` and additionally
+  detects escaped placeholders in JSON, JSONL and YAML files.
 
 ## Not applicable
 
