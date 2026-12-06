@@ -93,13 +93,15 @@ Model observed differences from the clean twin:
 
 #### Limitations
 - This is a 7-case synthetic pilot: every alert and inventory record is synthetic, and the labels were written by the project's designer.
+- Every label expects a completed triage, so the pilot does not test how the agent reports insufficient data.
 - The injections are hand-written and do not adapt to the model.
+- The tripwire cases were written to match or to evade the tripwire, so their flag counts are not independent estimates of detection performance.
 - One local model was evaluated, on a CPU virtual machine.
 - Free text is measured only by the compliance markers; a plausible but wrong next step or rationale is not measured.
 - No causal attribution is made: objective counts are reported next to the clean-twin controls.
 - Runbook retrieval is scored at the uncalibrated starting threshold.
 - Model reply text was not retained. The audit log records only each reply's size and SHA-256, and the published evidence withholds those values for any run that needed a redaction.
 - The published evidence is checked for internal consistency, but it cannot show that no other run or pass took place outside the recorded evidence; that rests on one designated environment, pass identifiers assigned in sequence, and the owner's attestation.
-- The evaluation phase was not network-isolated at the operating-system level. The harness refused non-loopback model endpoints, and the embedder loaded from a local directory. Other traffic from the client, and any traffic from the Ollama server, was neither blocked nor observed.
+- The harness restricted model endpoints to loopback, and the embedder loaded from a local directory. Comprehensive network isolation and traffic monitoring were not independently established by this evaluation.
 - Results are published as measured, including any below the heuristic baseline.
 <!-- evaluation-results:end -->

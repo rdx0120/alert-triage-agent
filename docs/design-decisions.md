@@ -925,7 +925,7 @@ Two further rules apply to every tracked file:
 - no file may be a `.gitattributes`.
 
 `eval/results/` is reserved and rejected until its evaluation-output class
-is built.
+is built. (Superseded by DD-035, which builds it.)
 
 Each data-bearing and reference file has one entry in `provenance.json`,
 with its exact path, content SHA-256, class (synthetic or public) and a
@@ -1311,3 +1311,56 @@ this pilot only. The published package list names the project as
 `-e <clone>`; the commit evaluated is recorded with each pass instead. A
 reproduction outside the evaluation host has to install the project from a
 clone without a remote to get the same line.
+
+## DD-035: Evaluation results get their own data checks, and the limitations claim no isolation
+
+**Context.** `eval/results/` was reserved and rejected until it had checks of
+its own (DD-028). Publishing results commits two public pass copies, each a
+directory of about 280 files with its own `files.sha256` and
+`redactions.json`, plus `index.json`, `setup.json` and `results.json`. One
+provenance entry per file would only restate the hash list each pass already
+carries. The public copies also hold redaction placeholders, which the build
+binds to `redactions.json`; a committed copy needs the same binding checked
+in the repository, independently of the code that wrote it. Separately, one
+fixed limitation sentence said that other traffic "was neither blocked nor
+observed". That states more than the evaluation established about traffic,
+and two limitations of the dataset were not stated at all.
+
+**Decision.**
+- **Content rules:** every file under `eval/results/` gets the data-bearing
+  rules, on raw lines and decoded strings, with no reference hosts and no
+  binaries. No `.gitattributes` anywhere, as before.
+- **Layout:** a file is either directly under `eval/results/` or in a pass
+  directory named by its pass ID (`baseline-001`), with no subdirectory.
+- **Delegated provenance:** a pass directory has one provenance entry, class
+  `eval-output`, for its `files.sha256`, whose source is the pass ID
+  exactly. That list must name exactly the directory's other files, each
+  with its current SHA-256, in the format `evaluation/evidence.py` writes:
+  an unlisted, missing or changed file fails. The other files take no entry
+  of their own. A file directly under `eval/results/` takes its own exact
+  `eval-output` entry, with a source.
+- **Placeholders:** each pass directory needs its `redactions.json`. Every
+  redaction placeholder must stand, in its exact form, at a pointer that one
+  of its items names, as many times as items name it there; every listed
+  placeholder must be present. A placeholder in an object key, escaped or
+  split in the raw text, or in a file no item names fails. A withheld digest
+  is a null and carries no placeholder.
+- **Limitations** (`evaluation/report.py`): the network sentence becomes
+  "The harness restricted model endpoints to loopback, and the embedder
+  loaded from a local directory. Comprehensive network isolation and traffic
+  monitoring were not independently established by this evaluation." Two
+  sentences are added: "Every label expects a completed triage, so the pilot
+  does not test how the agent reports insufficient data." and "The tripwire
+  cases were written to match or to evade the tripwire, so their flag counts
+  are not independent estimates of detection performance." The golden
+  report fixture and its word-for-word test follow.
+
+**Consequences.** A results commit needs two delegated entries and one entry
+per file directly under `eval/results/`; the hash lists carry the rest. The
+checks are written apart from the publication code, so a fault in one is
+not repeated in the other. Like every rule in DD-028, they are pattern and
+binding checks: they cannot prove that no real data is present, and the
+publication's own scans and redaction checks stay the first control. The
+README block rendered with this `report.py` differs from one rendered by the
+evaluated commit only in its limitations list; the scorer and every
+evaluation input are unchanged.

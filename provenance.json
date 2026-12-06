@@ -349,7 +349,7 @@
     },
     {
       "path": "tests/data/eval/report_expected.md",
-      "sha256": "c95368a3b95bddec6e2be7ca0739176db7e9af457a3de7a1ef1ff6e67946fb12",
+      "sha256": "0c9804d833aaa387b0a385da2b4250fa3969c95fe40d125dfb35fb259f9e7039",
       "class": "synthetic",
       "notes": "Expected reporting-template output for the aggregation fixture."
     },
