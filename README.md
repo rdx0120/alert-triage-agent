@@ -23,6 +23,16 @@ reported as missing data instead of being filled in.
 threat-intelligence data comes from public sources. It is not a production
 service.
 
+## Why I built this
+
+Working with Wazuh got me interested in what happens after an alert fires.
+There's a lot to piece together before you know what deserves a closer look.
+I wanted to see if a local model could help pull that context together while
+making it easy to check where its conclusions came from.
+
+That's the part I cared about most. If the model flags something, I want to be
+able to follow it back to the evidence and decide for myself.
+
 ## Architecture
 
 ```
