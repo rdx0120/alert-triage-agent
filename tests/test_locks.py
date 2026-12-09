@@ -95,13 +95,13 @@ def test_no_evaluation_file_chooses_an_index(name):
 def test_documented_install_names_one_index(name, index):
     """The documented command for a lock names another index, or more than one, or does not enforce hashes."""
     text = (REQUIREMENTS / name).read_text(encoding="ascii")
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    docs = (REPO_ROOT / "docs" / "development.md").read_text(encoding="utf-8")
     command = (f"python -m pip install --isolated --require-hashes --no-deps --index-url {index} "
                f"-r requirements/{name}")
-    assert command in readme
-    if name != "eval.lock":   # eval.lock's header is uv's; its command is in the README
+    assert command in docs
+    if name != "eval.lock":   # eval.lock's header is uv's; its command is in docs/development.md
         assert command in text
-    for line in readme.splitlines():
+    for line in docs.splitlines():
         if f"-r requirements/{name}" in line:
             assert line.count("--index-url") == 1 and "--extra-index-url" not in line
 
