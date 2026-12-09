@@ -13,15 +13,11 @@ than in the prompt: the agent has no tools that can change anything, every tool
 call passes through a validating gateway, and empty or failed lookups are
 reported as missing data instead of being filled in.
 
-> **Status:** early development. The data layer, the tool gateway, the five
-> read-only tools (four offered to the model), alert ingestion, deterministic enrichment, the agent loop,
-> the rule-based baseline backend, the output guardrails (including the
-> injection tripwire and spotlighting), the Markdown summary renderer, the
-> metadata-only audit writer and the command-line runner are implemented and
-> tested. An Ollama backend for local models is implemented and tested
-> against a simulated server. The service is planned; see
-> [Roadmap](#roadmap). The measured results of a 30-case synthetic evaluation
-> pilot are published under [Evaluation](#evaluation).
+> **Status:** early development. Every stage in the diagram below is
+> implemented and tested, and the command-line runner takes one alert end to
+> end ([Components](#components)); the Ollama backend's tests use a simulated
+> server. The service is planned ([Roadmap](#roadmap)). Measured results of a
+> 30-case synthetic evaluation pilot are under [Evaluation](#evaluation).
 
 **Scope.** Lab project. All alerts, hosts and inventory data are synthetic;
 threat-intelligence data comes from public sources. It is not a production
@@ -71,6 +67,9 @@ service.
 
 ## Security controls
 
+Each row is a summary. Where a row names a decision record (DD-nnn), the full
+mechanism and its limits are in [`docs/design-decisions.md`](docs/design-decisions.md).
+
 | Control | Threat addressed | Status |
 |---|---|---|
 | No state-changing tools: tools cannot write, delete, execute or make network calls | Prompt injection turning into actions | Implemented |
@@ -83,44 +82,48 @@ service.
 | Techniques and CVEs read only from rule metadata and scanner fields, never from event text | Attacker text steering severity or lookups | Implemented |
 | Hostname and alert-ID allow-list patterns; ingestion problems reported as `ingest_warnings` | Injected identifiers; silently dropped fields | Implemented |
 | Revoked ATT&CK IDs resolved to their replacement | Stale technique mappings | Implemented |
-| Enrichment lookups take arguments only from rule metadata and allow-listed identifiers; the runbook query is built from ATT&CK data, and the runbook detail's file name from that search's result, never alert text | Attacker text choosing lookups or retrieved guidance | Implemented |
+| Enrichment lookups take arguments only from rule metadata and allow-listed identifiers, never alert text; the runbook query is built from the ATT&CK lookup results, and the runbook detail's file name from the runbook search's result (DD-012, DD-031) | Attacker text choosing lookups or retrieved guidance | Implemented |
 | The enrichment-only runbook detail is not offered to the model, and a model call that names it is refused before the evidence log | The model reaching a tool it was not given | Implemented |
 | "Not found" recorded as a gap; a failed lookup marks the enrichment degraded | Broken lookups read as "nothing found" | Implemented |
 | Runbook retrieval with a minimum similarity score | Irrelevant context presented as guidance | Implemented |
-| Spotlighting (datamarking): in the model's view of untrusted alert text every whitespace character is shown as `ˆ`, and the system prompt says marked text is data; caret obfuscation and invisible characters are preserved | Indirect prompt injection | Implemented |
-| Injection tripwire: alert text addressed to an AI system (instruction overrides, chat markup, verdict steering and similar, matched after Unicode normalization) sets `injection_suspected`, lists the signals and raises severity to at least high | Alerts that address the model | Implemented |
+| Spotlighting (datamarking): untrusted alert text is marked in the prompt, and the system prompt says marked text is data (DD-021) | Indirect prompt injection | Implemented |
+| Injection tripwire: alert text addressed to an AI system sets `injection_suspected`, lists the signals and raises severity to at least high (DD-020) | Alerts that address the model | Implemented |
 | Severity floor: final severity never below the detection rule's level; a draft below it is raised and flagged | Injection downgrading an alert | Implemented |
 | Draft citations restricted to evidence shown in this run and checked before a draft is accepted; unknown-tool errors and evidence left out of the prompt are not citable | Fabricated provenance | Implemented |
-| ATT&CK allow-list on output: a technique must be current in the local snapshot, looked up and shown in this run, and cited by its lookup or the rule's tags; otherwise the rule's technique is used and the rejection flagged | Hallucinated findings | Implemented |
+| ATT&CK allow-list on output: a technique must be current in the local ATT&CK snapshot, looked up and shown in this run, and cited by its lookup or the rule's tags; otherwise the rule's technique is used and the rejection flagged (DD-019) | Hallucinated findings | Implemented |
 | Citation relevance: technique claims are bound to their evidence and asset facts and enrichment gaps come from code; whether free text follows from its sources is measured in evaluation | Unsupported claims | Partial |
 | Model-call, tool-call and time limits; prompts bounded in bytes so they fit the context window, with output space reserved; investigation turns limited to 384 output tokens | Unbounded consumption; silent context truncation | Implemented |
 | Model-requested lookups recorded separately from enrichment | Untraceable model-steered evidence | Implemented |
 | Model endpoint must be an `http(s)` URL without credentials, path or query; no proxy or redirect handling; TLS verified | Alert data sent somewhere unintended | Implemented |
-| Embedding model pinned to one upstream revision and loaded only from a local directory that matches `data/embedding_model.json` byte for byte: ten files, safetensors weights only, no remote code, offline mode enforced; only `scripts/fetch_embedding_model.py` contacts the Hugging Face Hub, when the operator runs it | Model supply chain; network access at triage time | Implemented |
+| Embedding model pinned, verified file by file and loaded offline from a local copy; only `scripts/fetch_embedding_model.py`, run by the operator, contacts the Hugging Face Hub (DD-027) | Model supply chain; network access at triage time | Implemented |
 | Hard per-request deadline (never more than the time left in the run), bounded worker threads, 1 MiB reply cap; malformed replies are backend errors | Hung or hostile model endpoint | Implemented |
-| Markdown summary: only fixed template text is Markdown; every value is shown as code (fenced blocks and code spans that the value cannot close); control, format, surrogate and line or paragraph separator characters are shown as `<U+XXXX>`; model output is labelled; an oversized summary is rejected, never truncated. Targets CommonMark/GFM. The CLI renders every `--out` summary with it (`triage.render.render_markdown`); the service is planned | Markdown injection in tickets, wikis and chat: remote images, links, raw HTML, forged headings, bidi reordering | Implemented |
-| Secret scan of every reachable commit, merges and all refs included, in CI with a pinned, checksum-verified gitleaks and synthetic controls that prove detection, history coverage and that no suppression applies; data-bearing files restricted to documentation IP ranges, reserved domains and declared hosts, each bound to an exact `provenance.json` entry by its SHA-256 (DD-028) | Secrets or real data committed to the public repository | Implemented |
-| Metadata-only JSONL audit log of every lookup and model call (OpenTelemetry GenAI field names) and, when the caller passes it, the guardrails' summary as codes and counts: no prompts, model text, tool arguments, tool data, error messages or endpoint, and no summary text, technique name, asset host or owner; owner-only, append-only file, opened through its checked directory, locked against concurrent writers, rolled back on a failed write and synced to disk. The CLI appends to it before printing or writing anything for every run, unless `--no-audit-log` is given; `run_agent()` itself writes nothing, and the service is planned | Lack of accountability; sensitive data in logs | Implemented |
+| Markdown summary: a fixed template in which every value is shown as code; control, format, surrogate and line or paragraph separator characters are shown as `<U+XXXX>`; model output is labelled; an oversized summary is rejected, never truncated. Targets CommonMark/GFM (DD-022) | Markdown injection in tickets, wikis and chat: remote images, links, raw HTML, forged headings, bidi reordering | Implemented |
+| Secret scan of every reachable commit in CI, with a pinned, checksum-verified gitleaks and synthetic controls; data-bearing files restricted to documentation IP ranges, reserved domains and declared hosts, each bound to its `provenance.json` entry by SHA-256 (DD-028) | Secrets or real data committed to the public repository | Implemented |
+| Metadata-only JSONL audit log of every lookup and model call and, when the caller supplies it, the guardrails' summary as codes and counts: no prompts, model text, tool arguments or data, error messages, endpoint or summary text. Owner-only, append-only, locked and synced; the CLI writes it first for every run unless `--no-audit-log` is given (DD-018, DD-023, DD-024) | Lack of accountability; sensitive data in logs | Implemented |
 
-The threat model is in [`docs/threat-model.md`](docs/threat-model.md). It
-classifies the threats found along the data flow and its seven trust
-boundaries with STRIDE, and maps them to the OWASP Top 10 for LLM
-Applications 2026, the OWASP Top 10 for Agentic Applications 2026 and MITRE
-ATLAS 2026.09. Each threat has one status, its controls and its residual
-risk, and each control is marked as backed by tests, by committed
-configuration or only by written policy. `tests/test_threat_model.py`
-checks the document's structure, that every cited test and path exists and
-that every framework identifier is a known one; it does not check that a
-control works. Two threats are open: the KEV snapshot is built from a
-moving upstream source without hash verification (T18); and the developer
-install is not hash-pinned (T27). Committed secrets and real data (T30) are
-Partial: every reachable commit is scanned for secrets and data-bearing
-files are checked and declared (DD-028), but pattern rules cannot prove that
-free text holds no real personal data, and the scan is not yet a required
-check. The embedding model is pinned and loaded offline (T20, Partial: the
-real libraries are checked by a manual slow test, not in CI).
-Accepted risks are accepted at laboratory level only, not as a production
-risk acceptance.
+The threat model is in [`docs/threat-model.md`](docs/threat-model.md).
+
+- **Method:** STRIDE along the data flow and its seven trust boundaries,
+  mapped to the OWASP Top 10 for LLM Applications 2026, the OWASP Top 10 for
+  Agentic Applications 2026 and MITRE ATLAS 2026.09.
+- **Per threat:** one status, its controls and its residual risk. Each
+  control is marked as backed by tests, by committed configuration or only
+  by written policy.
+- **What is checked:** `tests/test_threat_model.py` checks the document's
+  structure, that every cited test and path exists and that every framework
+  identifier is a known one. It does not check that a control works.
+- **Open:** the KEV snapshot is built from a moving upstream source without
+  hash verification (T18), and the developer install is not hash-pinned
+  (T27).
+- **Partial:**
+  - committed secrets and real data (T30): every reachable commit is scanned
+    for secrets and data-bearing files are checked and declared (DD-028), but
+    pattern rules cannot prove that free text holds no real personal data,
+    and the scan is not yet a required check;
+  - the embedding model is pinned and loaded offline (T20), but the real
+    libraries are checked by a manual slow test, not in CI.
+- **Accepted risks** are accepted at laboratory level only, not as a
+  production risk acceptance.
 
 ## Components
 
