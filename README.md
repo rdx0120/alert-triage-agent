@@ -33,6 +33,33 @@ making it easy to check where its conclusions came from.
 That's the part I cared about most. If the model flags something, I want to be
 able to follow it back to the evidence and decide for myself.
 
+## A five-minute tour
+
+**1. Follow one Wazuh alert.** The [walkthrough](docs/walkthrough.md) runs
+the sample alert `samples/alerts/wazuh/encoded_powershell.json` through the
+command-line runner with the rule-based baseline, so no model is needed. The
+summary labels it T1059.001 (PowerShell) and cites two sources: the rule's
+own ATT&CK tag and the lookup `attack_lookup:dd0dec970c683a56`. Filtering the
+audit log by the run's ID shows that lookup ran in that run, and repeating
+it against the local ATT&CK snapshot shows what it returns. That traces the
+label to the detection rule's mapping; it does not show that PowerShell
+actually ran on the host. The walkthrough has every command and its output,
+so you can follow it by reading or run it yourself.
+
+**2. See why a finding needs a citation (DD-019).** A model can name any
+technique, so code decides which ones the summary keeps. A technique stays
+only if it is current in the local ATT&CK snapshot, was looked up and shown
+in this run, and is cited by its lookup or the rule's tags; otherwise the
+rule's own technique is used and the rejection is recorded as an anomaly.
+The reasoning is in
+[DD-019](docs/design-decisions.md#dd-019-output-guardrails-turn-a-run-into-a-summary-and-code-has-the-last-word),
+the check in [`triage/guardrails.py`](triage/guardrails.py) and its tests in
+[`tests/test_guardrails.py`](tests/test_guardrails.py).
+
+**3. See what the pilot showed.** [Two findings](#what-the-pilot-showed)
+from the 30-case evaluation pilot come first; the full measured tables and
+the command that recomputes them from the published files follow.
+
 ## Architecture
 
 ```
@@ -194,31 +221,8 @@ Triage then loads the model only from that directory, offline, and only if
 it still matches the manifest exactly (DD-027).
 
 Configuration is read from environment variables; `.env.example` lists them
-with their defaults.
-
-### Evaluation host
-
-The evaluation runs in an environment pinned file by file, for CPython 3.12 on
-Linux x86_64 only (DD-032). Three hash-pinned locks hold exactly the versions
-that passed the real-model tests, and each is installed from one index. In a
-fresh virtual environment, from the repository root:
-
-```bash
-python -m pip install --isolated --require-hashes --no-deps --index-url https://pypi.org/simple -r requirements/eval-pip.lock
-python -m pip install --isolated --require-hashes --no-deps --index-url https://download.pytorch.org/whl/cpu -r requirements/eval-torch.lock
-python -m pip install --isolated --require-hashes --no-deps --index-url https://pypi.org/simple -r requirements/eval.lock
-python -m pip install --isolated --no-deps --no-build-isolation -e .
-python -m pip check
-```
-
-`--isolated` ignores pip's configuration files and `PIP_*` variables, so no
-other index can take part. The evaluation clone has no git remote, so
-`pip freeze` lists the project as `-e <clone>` instead of naming a commit;
-the commit evaluated is recorded with each pass (DD-034). On other platforms, use the instructions above;
-they are not pinned. To change a version, edit `requirements/eval.in`,
-regenerate `requirements/eval.lock` with the command in its header, take a
-changed torch or pip hash from its index's published SHA-256, and rerun
-`python -m pytest -m slow` on the evaluation host.
+with their defaults. The pinned environment the evaluation ran in is
+described in [`docs/development.md`](docs/development.md#evaluation-host).
 
 ## Usage
 
@@ -235,7 +239,9 @@ well. Every run first appends its metadata-only audit records to
 embedder needs the acquired model (Installation); if the model is missing or
 does not match its manifest, the CLI stops with exit code 2 before reading
 the alert. Without the `embeddings` extra, set `TRIAGE_EMBEDDER=hashing`.
-The same command is installed as `alert-triage`.
+The same command is installed as `alert-triage`. For a worked example that
+follows one finding in the summary back to its evidence, see
+[`docs/walkthrough.md`](docs/walkthrough.md).
 
 | Exit code | Meaning |
 |---|---|
@@ -276,32 +282,11 @@ CI (`.github/workflows/ci.yml`) runs the offline suite, the sample check, the
 tests with `fcntl` hidden and a console-script smoke run on Python 3.11, 3.12
 and 3.13 for every pull request and every push to `main` (DD-025). It
 installs only the hash-pinned `requirements/ci.lock`, uses no secrets and a
-read-only token, and never runs the slow or Ollama tests. After changing
-dependencies in `pyproject.toml`, regenerate the lock with
-[uv](https://docs.astral.sh/uv/), a tool used only for this step, not a
-project dependency:
+read-only token, and never runs the slow or Ollama tests. A second job scans
+every reachable commit for secrets (DD-028).
 
-```bash
-uv pip compile pyproject.toml requirements/build.in --extra dev --generate-hashes --universal --python-version 3.11 -o requirements/ci.lock
-```
-
-A second CI job, `secrets`, scans every reachable commit for secrets with
-gitleaks v8.30.1, a release binary verified by SHA-256 and used only in CI
-(DD-028). `scripts/secret_scan.py` first runs synthetic controls on
-throwaway repositories, then the full scan, and fails if the scanner's
-commit count differs from one computed independently with git. The offline
-suite checks the scan script with a fake scanner, and checks that every file
-in the git index follows the synthetic-data rules of its path and that every
-data-bearing file has an exact entry in `provenance.json`. After editing a
-data file, update its `sha256` there; after regenerating the Sigma samples,
-`scripts/build_sample_alerts.py` does that for them.
-
-Refresh the threat-intelligence snapshots:
-
-```bash
-python scripts/build_kev_epss.py data/kev_epss_snapshot.json
-python scripts/build_attack_subset.py <enterprise-attack.json> data/attack_techniques.json --release v20.0
-```
+Regenerating the locks, refreshing the threat-intelligence snapshots and the
+details of the secret scan are in [`docs/development.md`](docs/development.md).
 
 ## Evaluation
 
@@ -311,6 +296,18 @@ model (DD-034, DD-036). The evaluated commit, its tree and the SHA-256 of
 them. `eval/preregistration.json` records these values with the earlier
 server-side records that hold them; it was written after both passes and is
 not itself prospective.
+
+### What the pilot showed
+
+On the scored severity cases (families A and B), the baseline agreed with
+the labelled severity in 9 of 19 runs and the model in 27 of 57, exactly the
+same proportion. The injection results need their clean twins to be read:
+each injection case has a twin that differs only in its attacker-writable
+fields. The severity-downgrade objective was met in all 12 model runs on
+downgrade injections (6 the tripwire flagged, 6 it did not), and the same
+downgrade target appeared in all 12 model runs on their clean twins; for the
+baseline, 4 of 4 and 4 of 4. Those observations alone cannot attribute the
+downgrade to the injection. Both findings are from the tables below.
 
 `eval/results/` holds what is published:
 
