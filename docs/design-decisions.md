@@ -1420,3 +1420,55 @@ recomputation shows that the published files give the published numbers; it
 does not re-run the model, and it cannot show that the redacted text was
 the model's exact output. The pilot's limitations are those printed in the
 block.
+
+## DD-037: The model's settings are hashed in name order, in a version-2 manifest
+
+**Context.** The manifest records the model server's identity, including a
+SHA-256 of the settings text that Ollama's `/api/show` returns, and the
+harness compares it before every run (DD-029). Ollama 0.40.3 builds that
+text from a Go map. It writes one line per setting, with the name in a
+30-character field, a space and the value in Go syntax (`"%-*s %#v"`), one
+line per value for a list setting such as `stop`, and joins the lines with
+LF and no final LF. Go leaves the order of a map walk
+unspecified, so the same settings may come back in a different line order on
+any call, including within one server process; the values of a list keep
+their stored order. Hashing the text as served therefore ties the identity
+to one observed order. The pilot's four settings give 24 different hashes
+across their 24 orders. The pilot kept one server process running from the
+freeze to its last pass as a precaution, and its checks saw one order
+throughout, but keeping the process running could not guarantee a
+particular order.
+
+**Decision.**
+- **The hashed bytes:** the served lines sorted by setting name, the text
+  before the first space, with a stable sort so a list's values keep their
+  order, joined with LF. Nothing else is changed: values, padding and
+  repeated lines stay as served. Go syntax quotes strings with escapes, so no
+  value contains a raw LF. A final LF, which the served format never has,
+  gives an empty line that sorts first, so it changes the hash rather than
+  being absorbed.
+- **A new field and a new manifest version:** the value is recorded as
+  `parameters_by_key_sha256` in manifest version 2. A different name keeps an
+  order-dependent value from ever being compared with an order-independent
+  one.
+- **Version 1 stays readable:** `evaluation/manifest.py` still reads a
+  version-1 manifest, so the pilot's manifest, publication and results can
+  still be verified and reproduced, but the harness refuses to start a pass
+  from one. The publication's allowed hash keys keep `parameters_sha256` for
+  the pilot's published files and add the new field.
+- **Sort by name, not by whole line:** sorting whole lines would also
+  remove the order of a list's values, which Ollama keeps, so two different
+  stored lists would hash the same. Sorting by name removes only the order
+  that Go randomizes.
+
+**Consequences.** The same settings give the same identity whatever order the
+server lists them in, and any change to a value, a name, the padding, a
+list's order, or the number of lines still changes it. On the pilot's four
+settings every order gives one hash, `c7f3a462...c254`. The pilot is
+unchanged: its manifest stays version 1 with the hash of its served order,
+and that value is defined by `evaluation/probe.py` at the evaluated commit.
+The change alters an evaluation instrument, so the next evaluation needs a
+new instrument record and a new freeze before it runs. Whether it still keeps
+one server process for the whole evaluation is a separate decision: the
+parameter hash no longer depends on line order, but other recorded server
+details may.

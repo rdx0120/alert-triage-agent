@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +15,7 @@ import test_eval_doubles as dbl
 from evaluation import harness, identity, manifest, probe
 
 ollama_stub = dbl.ollama_stub
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -209,6 +212,121 @@ def test_a_body_over_one_mebibyte_refuses(stub_clone, tmp_path, ollama_stub):
     ollama_stub.override["/api/version"] = json.dumps({"version": "x" * (1 << 20)}).encode()
     assert a_pass(stub_clone, tmp_path, endpoint=ollama_stub.endpoint()).ollama_check() == [
         "probe: version answer is over 1 MiB"]
+
+
+# --- The parameter hash does not depend on the server's line order (DD-037) ---------------------
+
+def _line(name, value):
+    """One line as Ollama 0.40.3 writes it: "%-*s %#v" with a 30-character name field."""
+    return f"{name:<30} {value}"
+
+
+# The published pilot's four recorded settings. The pilot's manifest hashed them
+# in one served order; parameters_by_key_sha256 hashes them in name order.
+RECORDED = [("temperature", "1"), ("top_k", "20"), ("top_p", "0.95"), ("presence_penalty", "1.5")]
+RECORDED_CANONICAL_SHA256 = "c7f3a462076d3f09e9378c7a143c5a83f7a7b9807e838014ee34a71f29e1c254"
+STOPS = [("num_ctx", "4096"), ("stop", '"<|im_end|>"'), ("stop", '"<|endoftext|>"'), ("temperature", "1")]
+
+
+def _served(settings, name_order):
+    """The parameters text for settings, names in name_order, each list's values in stored order."""
+    return "\n".join(_line(n, v) for name in name_order for n, v in settings if n == name)
+
+
+def _by_key(stub, text):
+    stub.identity["parameters"] = text
+    return probe.ollama_identity(stub.endpoint(), "qwen3:8b")
+
+
+def test_every_served_order_of_the_recorded_settings_gives_one_identity(ollama_stub):
+    import itertools
+    names = [n for n, _ in RECORDED]
+    served = [_served(RECORDED, order) for order in itertools.permutations(names)]
+    assert len({hashlib.sha256(t.encode()).hexdigest() for t in served}) == 24   # the version-1 hash
+    identities = [_by_key(ollama_stub, t) for t in served]
+    assert all(i == identities[0] for i in identities)
+    assert identities[0]["parameters_by_key_sha256"] == RECORDED_CANONICAL_SHA256
+
+
+def test_the_published_parameter_hash_is_one_served_order_of_the_recorded_settings():
+    import itertools
+    published = json.loads((REPO_ROOT / "eval" / "manifest.json").read_bytes())
+    assert published["version"] == 1
+    recorded = published["execution"]["ollama"]["parameters_sha256"]
+    names = [n for n, _ in RECORDED]
+    matches = [o for o in itertools.permutations(names)
+               if hashlib.sha256(_served(RECORDED, o).encode()).hexdigest() == recorded]
+    assert len(matches) == 1
+    assert hashlib.sha256(probe.parameters_by_key(_served(RECORDED, matches[0]))).hexdigest() == \
+        RECORDED_CANONICAL_SHA256
+
+
+def test_the_hashed_bytes_are_the_lines_in_name_order_joined_by_lf():
+    text = _served(RECORDED, ["top_p", "temperature", "presence_penalty", "top_k"])
+    assert probe.parameters_by_key(text) == (
+        _line("presence_penalty", "1.5") + "\n" + _line("temperature", "1") + "\n" + _line("top_k", "20")
+        + "\n" + _line("top_p", "0.95")).encode()
+    assert probe.parameters_by_key("") == b""
+
+
+def test_an_unexpected_final_lf_changes_the_identity(ollama_stub):
+    """The served format has no final LF. One that appears is an empty line, which sorts first."""
+    valid = _served(RECORDED, [n for n, _ in RECORDED])
+    assert probe.parameters_by_key(valid + "\n") == b"\n" + probe.parameters_by_key(valid)
+    assert _by_key(ollama_stub, valid + "\n")["parameters_by_key_sha256"] != \
+        _by_key(ollama_stub, valid)["parameters_by_key_sha256"] == RECORDED_CANONICAL_SHA256
+
+
+def test_a_list_setting_keeps_its_value_order_whatever_the_name_order(ollama_stub):
+    import itertools
+    names = ["num_ctx", "stop", "temperature"]
+    identities = [_by_key(ollama_stub, _served(STOPS, o)) for o in itertools.permutations(names)]
+    assert all(i == identities[0] for i in identities)
+    swapped = [STOPS[0], STOPS[2], STOPS[1], STOPS[3]]
+    assert _by_key(ollama_stub, _served(swapped, names)) != identities[0]
+
+
+@pytest.mark.parametrize("change", [
+    ("a changed value", [("temperature", "0.9")] + RECORDED[1:]),
+    ("a dropped setting", RECORDED[:3]),
+    ("an added setting", RECORDED + [("num_ctx", "8192")]),
+    ("a renamed setting", [("temperature", "1"), ("top_k", "20"), ("top_p", "0.95"), ("repeat_penalty", "1.5")]),
+    ("a repeated line", RECORDED + [RECORDED[0]]),
+])
+def test_a_changed_dropped_or_added_setting_changes_the_identity(ollama_stub, change):
+    _, settings = change
+    base = _by_key(ollama_stub, _served(RECORDED, [n for n, _ in RECORDED]))
+    changed = _by_key(ollama_stub, _served(settings, list(dict.fromkeys(n for n, _ in settings))))
+    assert changed["parameters_by_key_sha256"] != base["parameters_by_key_sha256"]
+    assert {k: v for k, v in changed.items() if k != "parameters_by_key_sha256"} == \
+        {k: v for k, v in base.items() if k != "parameters_by_key_sha256"}
+
+
+def test_changed_padding_changes_the_identity(ollama_stub):
+    base = _by_key(ollama_stub, _served(RECORDED, [n for n, _ in RECORDED]))
+    narrow = "\n".join(f"{n} {v}" for n, v in RECORDED)
+    assert _by_key(ollama_stub, narrow) != base
+
+
+@pytest.fixture
+def recorded_clone(tmp_path, tmp_path_factory, ollama_stub):
+    ollama_stub.identity["parameters"] = _served(RECORDED, [n for n, _ in RECORDED])
+    exe = dbl.execution_dict(tmp_path / "clone")
+    exe["ollama"] = probe.ollama_identity(ollama_stub.endpoint(), "qwen3:8b")
+    return dbl.make_clone(tmp_path, tmp_path_factory, execution=exe)
+
+
+def test_a_server_that_reorders_its_settings_still_matches_the_manifest(recorded_clone, tmp_path, ollama_stub):
+    ollama_stub.identity["parameters"] = _served(RECORDED, ["top_p", "presence_penalty", "top_k", "temperature"])
+    assert a_pass(recorded_clone, tmp_path, endpoint=ollama_stub.endpoint()).ollama_check() == []
+
+
+@pytest.mark.parametrize("settings", [[("temperature", "0.9")] + RECORDED[1:], RECORDED[:3]])
+def test_a_changed_or_dropped_setting_no_longer_matches_the_manifest(recorded_clone, tmp_path, ollama_stub,
+                                                                    settings):
+    ollama_stub.identity["parameters"] = _served(settings, [n for n, _ in settings])
+    assert a_pass(recorded_clone, tmp_path, endpoint=ollama_stub.endpoint()).ollama_check() == [
+        "ollama: server or model identity differs from the manifest"]
 
 
 # --- Server settings --------------------------------------------------------------------------

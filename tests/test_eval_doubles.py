@@ -69,7 +69,7 @@ def freeze_text(clone: Path) -> str:
 
 def ollama_identity(model: str = "qwen3:8b") -> dict:
     return {"version": "0.12.3", "model": model, "digest": "sha256:" + "a" * 64,
-            "parameters_sha256": hashlib.sha256(b"temperature 0").hexdigest(),
+            "parameters_by_key_sha256": hashlib.sha256(b"temperature 0").hexdigest(),
             "template_sha256": hashlib.sha256(b"{{ .Prompt }}").hexdigest(),
             "format": "gguf", "family": "qwen3", "parameter_size": "8.2B", "quantization_level": "Q4_K_M"}
 

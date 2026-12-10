@@ -312,6 +312,10 @@ def execute_pass(clone: str, store: str, pass_id: str, merge_sha: str, merge_tre
         manifest = manifest_mod.load_manifest(manifest_bytes)
     except EvaluationError:
         raise HarnessRefused("pass: frozen inputs cannot be loaded") from None
+    # A version-1 manifest holds the order-dependent parameter hash, which can
+    # change between calls without any setting changing (DD-037).
+    if manifest.version != manifest_mod.MANIFEST_VERSION:
+        raise HarnessRefused("pass: the manifest is not version 2")
 
     p = _Pass(clone, store, pass_id, merge_sha, merge_tree, hooks)
     p.manifest, p.endpoint = manifest, endpoint

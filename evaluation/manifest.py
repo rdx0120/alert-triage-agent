@@ -32,6 +32,11 @@ from evaluation.endpoint import parse_endpoint
 from evaluation.ledger import write_private
 
 HEX64 = r"^[0-9a-f]{64}$"
+# Version 2 records the model settings as parameters_by_key_sha256, which no
+# longer depends on the order the server lists them in (DD-037). Version 1,
+# the published pilot's manifest, is still read so it can be verified, but no
+# pass can start from it.
+MANIFEST_VERSION = 2
 FIELD = r"^[A-Za-z0-9._:+-]{1,64}$"
 EXCLUDED = list(identity.EXCLUDED)
 
@@ -64,6 +69,19 @@ class OllamaIdentity(EvalModel):
     version: str = Field(pattern=FIELD)
     model: Annotated[str, AfterValidator(_model_field)] = Field(pattern=MODEL_NAME_PATTERN)
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    parameters_by_key_sha256: str = Field(pattern=HEX64)
+    template_sha256: str = Field(pattern=HEX64)
+    format: str = Field(pattern=FIELD)
+    family: str = Field(pattern=FIELD)
+    parameter_size: str = Field(pattern=FIELD)
+    quantization_level: str = Field(pattern=FIELD)
+
+
+class OllamaIdentityV1(EvalModel):
+    """Version 1: the parameters text hashed as served, in the server's line order (DD-037)."""
+    version: str = Field(pattern=FIELD)
+    model: Annotated[str, AfterValidator(_model_field)] = Field(pattern=MODEL_NAME_PATTERN)
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     parameters_sha256: str = Field(pattern=HEX64)
     template_sha256: str = Field(pattern=HEX64)
     format: str = Field(pattern=FIELD)
@@ -92,6 +110,10 @@ class Execution(EvalModel):
     server: ServerSettings
 
 
+class ExecutionV1(Execution):
+    ollama: OllamaIdentityV1
+
+
 class FileEntry(EvalModel):
     path: str
     mode: Literal["100644", "100755"]
@@ -104,17 +126,27 @@ def _excluded(value: list[str]) -> list[str]:
     return value
 
 
-def _version(value: int) -> int:
-    if value != 1:
-        raise ValueError("version")
-    return value
+def _version(expected: int):
+    def check(value: int) -> int:
+        if value != expected:
+            raise ValueError("version")
+        return value
+    return check
 
 
 class Manifest(EvalModel):
-    version: Annotated[int, AfterValidator(_version)]
+    version: Annotated[int, AfterValidator(_version(MANIFEST_VERSION))]
     excluded: Annotated[list[str], AfterValidator(_excluded)]
     files: list[FileEntry]
     execution: Execution
+
+
+class ManifestV1(Manifest):
+    version: Annotated[int, AfterValidator(_version(1))]
+    execution: ExecutionV1
+
+
+MANIFEST_MODELS = {1: ManifestV1, MANIFEST_VERSION: Manifest}
 
 
 def contract_problems(execution: Execution) -> list[str]:
@@ -131,15 +163,21 @@ def build(clone: str, execution: Execution) -> bytes:
                  if p not in identity.EXCLUDED]
     except identity.CheckRefused as error:
         raise ManifestRefused(str(error)) from None
-    doc = {"version": 1, "excluded": list(EXCLUDED), "files": files, "execution": execution.model_dump()}
+    doc = {"version": MANIFEST_VERSION, "excluded": list(EXCLUDED), "files": files,
+           "execution": execution.model_dump()}
     Manifest.model_validate(doc)
     return canonical_dumps(doc)
 
 
 def load_manifest(data: bytes) -> Manifest:
+    """A version-1 or version-2 manifest. Only version 2 can start a pass; the harness checks that."""
     try:
         obj = strict_loads(data)
-        manifest = Manifest.model_validate(obj)
+        version = obj.get("version") if isinstance(obj, dict) else None
+        model = MANIFEST_MODELS.get(version) if type(version) is int else None
+        if model is None:
+            raise ManifestRefused("manifest does not match its schema")
+        manifest = model.model_validate(obj)
     except (SchemaError, ValidationError):
         raise ManifestRefused("manifest does not match its schema") from None
     if canonical_dumps(obj) != data:
