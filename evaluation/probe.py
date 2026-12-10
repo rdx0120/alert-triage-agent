@@ -61,8 +61,29 @@ def request(endpoint: Endpoint, key: str, model: str | None = None) -> dict:
     return obj
 
 
+def parameters_by_key(parameters: str) -> bytes:
+    """The bytes hashed as parameters_by_key_sha256 (DD-037).
+
+    Ollama 0.40.3 builds /api/show's parameters text from a Go map: one line
+    per setting, the name left-justified in a 30-character field, a space and
+    the value in Go syntax ("%-*s %#v"), one line per value for a list setting
+    such as stop, joined with LF and no final LF. Go leaves map iteration order
+    unspecified, so the order of the names may vary between calls, including
+    within one server process; the values of a list keep their stored order.
+    Go syntax quotes strings with escapes, so no value holds a raw LF and
+    splitting on LF finds exactly the lines. A final LF, which this format
+    never has, gives an empty line that sorts first, so it changes the hash.
+
+    The lines are sorted by name (the text before the first space) with a
+    stable sort, so repeated lines keep their order, and joined with LF as
+    served. Nothing else changes: values, padding and duplicates stay.
+    """
+    lines = parameters.split("\n")
+    return "\n".join(sorted(lines, key=lambda line: line.split(" ", 1)[0])).encode("utf-8")
+
+
 def ollama_identity(endpoint: Endpoint, model: str) -> dict:
-    """The fields compared with the manifest, in the manifest's key order."""
+    """The fields compared with the manifest, in the version-2 manifest's key order."""
     version = request(endpoint, "version").get("version")
     if not isinstance(version, str):
         raise ProbeRefused("probe: version missing")
@@ -83,7 +104,7 @@ def ollama_identity(endpoint: Endpoint, model: str) -> dict:
     if not isinstance(parameters, str) or not isinstance(template, str) or not isinstance(details, dict):
         raise ProbeRefused("probe: model details missing")
     out = {"version": version, "model": model, "digest": digest,
-           "parameters_sha256": sha256_hex(parameters.encode("utf-8")),
+           "parameters_by_key_sha256": sha256_hex(parameters_by_key(parameters)),
            "template_sha256": sha256_hex(template.encode("utf-8"))}
     for key in DETAIL_KEYS:
         value = details.get(key)

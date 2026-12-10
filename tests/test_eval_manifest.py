@@ -166,3 +166,62 @@ def test_the_tools_refuse_to_run_without_their_interpreter_flags(ro_clone):
     proc = subprocess.run([sys.executable, str(ro_clone.path / "evaluation" / "manifest.py"), "build"],
                           capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
     assert proc.returncode == 2 and proc.stderr == "manifest: error: must be started with python -s -B -P\n"
+
+
+# --- Manifest versions: version 2 for new passes, version 1 still read (DD-037) ------------------
+
+REPO_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+
+
+def _as_version_1(doc: dict) -> dict:
+    """The same manifest in version 1's form: the order-dependent field in the same place."""
+    v1 = copy.deepcopy(doc)
+    v1["version"] = 1
+    ollama = v1["execution"]["ollama"]
+    v1["execution"]["ollama"] = {("parameters_sha256" if k == "parameters_by_key_sha256" else k): v
+                                 for k, v in ollama.items()}
+    return v1
+
+
+def test_the_builder_writes_version_2_with_the_order_independent_field(ro_clone):
+    doc = json.loads(ro_clone.manifest_bytes)
+    assert doc["version"] == manifest.MANIFEST_VERSION == 2
+    assert "parameters_by_key_sha256" in doc["execution"]["ollama"]
+    assert "parameters_sha256" not in doc["execution"]["ollama"]
+    assert manifest.load_manifest(ro_clone.manifest_bytes).version == 2
+
+
+@pytest.mark.parametrize("edit", ["v2 with the old field", "v1 with the new field", "version 3", "version as text"])
+def test_a_manifest_whose_version_and_fields_disagree_is_refused(ro_clone, edit):
+    doc = json.loads(ro_clone.manifest_bytes)
+    if edit == "v2 with the old field":
+        doc = _as_version_1(doc)
+        doc["version"] = 2
+    elif edit == "v1 with the new field":
+        doc["version"] = 1
+    elif edit == "version 3":
+        doc["version"] = 3
+    else:
+        doc["version"] = "2"
+    with pytest.raises(manifest.ManifestRefused):
+        manifest.load_manifest(canonical_dumps(doc))
+
+
+def test_a_version_1_manifest_is_still_read(ro_clone):
+    m = manifest.load_manifest(canonical_dumps(_as_version_1(json.loads(ro_clone.manifest_bytes))))
+    assert m.version == 1 and m.execution.ollama.parameters_sha256
+    assert manifest.file_problems(str(ro_clone.path), m) == []
+
+
+def test_the_published_pilot_manifest_is_read_as_version_1():
+    m = manifest.load_manifest((REPO_ROOT / "eval" / "manifest.json").read_bytes())
+    assert m.version == 1
+    assert m.execution.ollama.parameters_sha256 == \
+        "621204d96ebc02f9f6308a88131997374101c9774ef3bd672ef883237c6b6d9b"
+
+
+def test_an_execution_file_must_hold_the_version_2_identity(ro_clone):
+    execution = json.loads(ro_clone.manifest_bytes)["execution"]
+    assert manifest.load_execution(canonical_dumps(execution)).ollama.parameters_by_key_sha256
+    with pytest.raises(manifest.ManifestRefused):
+        manifest.load_execution(canonical_dumps(_as_version_1({"execution": execution})["execution"]))

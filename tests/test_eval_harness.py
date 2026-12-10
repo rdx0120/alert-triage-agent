@@ -440,6 +440,19 @@ def test_another_users_store_is_refused(clone, store):
         run_pass_at(clone, store)
 
 
+def test_a_version_1_manifest_cannot_start_a_pass(clone, store):
+    """The order-dependent parameter hash of version 1 never gates a new pass (DD-037)."""
+    doc = json.loads(clone.manifest_bytes)
+    doc["version"] = 1
+    ollama = doc["execution"]["ollama"]
+    doc["execution"]["ollama"] = {("parameters_sha256" if k == "parameters_by_key_sha256" else k): v
+                                  for k, v in ollama.items()}
+    (clone.path / "eval" / "manifest.json").write_bytes(canonical_dumps(doc))
+    with pytest.raises(harness.HarnessRefused, match="the manifest is not version 2"):
+        run_pass_at(clone, store)
+    assert list(store.iterdir()) == []
+
+
 @pytest.mark.parametrize("pass_id", ["baseline-002", "baseline-000", "model-002", "baseline-1", "other-001"])
 def test_a_pass_id_out_of_sequence_is_refused(clone, store, pass_id):
     with pytest.raises(harness.HarnessRefused):

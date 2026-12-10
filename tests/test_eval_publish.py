@@ -539,8 +539,10 @@ def test_a_cleanup_failure_after_another_failure_is_reported_on_stderr(plain, mo
 
 HEXISH = re.compile(r"^(sha256:)?[0-9a-f]{40,64}$")
 ALLOWED_HASH_KEYS = {
+    # parameters_sha256 is the published pilot's version-1 field; new passes write
+    # parameters_by_key_sha256 (DD-037).
     "environment.json": {"merge_sha", "merge_tree", "head", "head_tree", "manifest_sha256", "digest",
-                         "parameters_sha256", "template_sha256"},
+                         "parameters_sha256", "parameters_by_key_sha256", "template_sha256"},
     "ledger.jsonl": {"prev"},
     "harness": set(),
     "redactions.json": set(),
@@ -573,7 +575,7 @@ def test_every_hash_in_an_instrument_file_names_published_bytes_or_the_pinned_mo
     model = setup(tmp_path / "m", tmp_path_factory, sequence="model", stop_after=2)
     keys = set()
     _hash_keys(json.loads(model.read("environment.json")), keys)
-    assert keys <= ALLOWED_HASH_KEYS["environment.json"] and {"digest", "parameters_sha256"} <= keys
+    assert keys <= ALLOWED_HASH_KEYS["environment.json"] and {"digest", "parameters_by_key_sha256"} <= keys
 
 
 # --- Creation modes -------------------------------------------------------------------------------------
