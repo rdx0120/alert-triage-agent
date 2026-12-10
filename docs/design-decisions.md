@@ -1472,3 +1472,60 @@ new instrument record and a new freeze before it runs. Whether it still keeps
 one server process for the whole evaluation is a separate decision: the
 parameter hash no longer depends on line order, but other recorded server
 details may.
+
+## DD-038: Severity calculated by code, and two ways to explain it (development prototype)
+
+**Context.** In the pilot, the model's draft severity equalled the rule level
+in every run that produced a draft. The system prompt never stated how to set
+severity, and the adjustment table existed only in the labelling rubric. The
+decision taken since is that code calculates severity under a stated policy,
+and that the first experiment asks only whether a model-written explanation
+of that severity serves an analyst better than a fixed template.
+
+**Decision.**
+- **The policy, in code** (`triage/severity_policy.py`): start at the rule
+  level, which stays the floor; raise one level for an asset the lookup
+  confirms as criticality high or critical, or internet-facing; raise one
+  level for a CVE the KEV lookup confirms; cap at critical. Missing
+  information never raises severity. EPSS, CVSS and alert text are not used.
+- **One record, the only input to both explanations.** It holds the rule
+  level, the final severity, how many raises qualify, how many levels were
+  applied after the cap, and per factor a status (`qualifies`,
+  `does_not_qualify`, `missing`, `not_applicable`), a reason code, the lookup
+  values and the evidence IDs to cite. A confirmed negative and missing
+  information are different statuses: an unknown host is `missing`, never
+  low-value. A factor whose lookup never ran has no evidence ID to cite.
+- **"Changes the final level" is counterfactual:** a factor changes it when
+  removing that factor alone would lower the final severity. When two raises
+  from high reach the cap, both qualify and neither changes the final level
+  on its own; the record says so rather than choosing one.
+- **No alert text reaches the record or the prompt.** Values come from the
+  rule level, fixed enums and validated lookup results; a host or CVE string
+  that failed validation is left out. The injection tripwire is left out for
+  the same reason, which is an open question for any later use in triage.
+  The model request carries no alert at all.
+- **Failures are scored apart from false claims.** One model attempt, no
+  repair. Shape is validated; correctness is scored afterwards, so a
+  well-formed wrong answer counts as wrong, not as a failure.
+- **The reader test runs in a fixed order:** comprehension, then
+  preference, then the factual review of every planned model attempt.
+  Comprehension shows only the final severity above each explanation, since
+  the rule level would give away how many levels were applied; preference
+  shows the shared record beside both explanations, arms hidden, and takes a
+  one-line reason with each choice.
+- **A lock binds each reader's answers to the exact packet that reader saw.**
+  It records the packet's SHA-256, the stage, the reader and the answers'
+  SHA-256, and is written only for a complete answer file that names the
+  same packet, stage and reader. A later stage rebuilds that reader's earlier
+  packets from the inputs it is given and requires an exact match, so a blank
+  file, a partly filled one, a completed file from another packet or reader,
+  or answers changed after locking cannot open it. The lock does not fix
+  those inputs: it shows that the answers belong to the packet built from
+  them, not that they are the experiment's registered inputs. The freeze
+  before a held-out run covers the full experiment inputs.
+
+**Consequences.** Nothing in triage calls the new modules yet, so triage
+behaviour is unchanged. The prototype has been run only on the development
+cases with a stand-in model, which shows that the path works, not how a model
+explains. Before any held-out run, the held-out cases, labels, prompt,
+template, seeds and criteria must be frozen and registered.
