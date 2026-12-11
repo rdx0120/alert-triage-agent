@@ -188,13 +188,16 @@ def test_backend_error_is_a_summary_not_a_failure(monkeypatch, tmp_path):
 def test_model_text_cannot_reach_the_terminal_raw(monkeypatch, tmp_path):
     """An ANSI escape or bidi override in model text reaches standard output raw."""
     hostile = f"{MARKER} {chr(0x1B)}[31mred {chr(0x202E)}reversed {chr(0x2028)}line"
-    draft = {"severity": {"value": "high", "rationale": hostile, "sources": ["rule_level"]},
-             "next_steps": [], "containment": [], "missing_data": []}
+    # A next step, not the severity rationale: since DD-039 the draft's
+    # severity, rationale included, never reaches the summary.
+    draft = {"severity": {"value": "high", "rationale": "r", "sources": ["rule_level"]},
+             "next_steps": [{"step": hostile, "sources": ["rule_level"]}], "containment": [], "missing_data": []}
     monkeypatch.setattr(cli, "make_backend",
                         lambda settings: ScriptedBackend([ChatReply(), ChatReply(text=json.dumps(draft))]))
     run = invoke(monkeypatch, "--format", "wazuh", str(POWERSHELL), "--out", "out")
     summary = _check_success(run, tmp_path, out=tmp_path / "out")
-    assert summary.severity.rationale == hostile                 # the text is kept, escaped
+    assert summary.next_steps[0].step == hostile                 # the text is kept, escaped
+    assert summary.severity.origin == "policy"
     assert all(b < 0x80 for b in run.stdout) and b"\x1b" not in run.stdout
     markdown = (tmp_path / "out" / f"{summary.run_id}.md").read_text(encoding="utf-8")
     assert "<U+001B>" in markdown and "<U+202E>" in markdown and "<U+2028>" in markdown
