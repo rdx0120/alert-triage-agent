@@ -50,6 +50,19 @@ def test_below_critical_missing_information_may_understate_severity():
     assert "may be understated" in template_explanation(record).summary
 
 
+@pytest.mark.parametrize("name, factor, says", [
+    ("host value rejected by the parser", 0, "not a valid hostname, so it was rejected and no asset lookup ran"),
+    ("asset value invalid", 0, "The asset lookup rejected the alert's host value"),
+    ("CVE value rejected by the parser", 1, "not a valid CVE ID, so it was rejected and no KEV lookup ran"),
+    ("CVE value rejected beside a negative lookup", 1, "not a valid CVE ID, so no lookup ran for it"),
+    ("invalid CVE value", 1, "A KEV lookup rejected a CVE value on the alert"),
+    ("host reported missing by the parser", 0, "The alert names no host, so no asset lookup ran"),
+])
+def test_the_template_tells_a_rejected_value_from_a_lookup_that_rejected_it(name, factor, says):
+    record, _ = case_record(name)
+    assert says in template_explanation(record).factors[factor].text
+
+
 def test_the_capped_template_says_the_cap_absorbed_a_raise():
     record, _ = case_record("two raises hit the cap")
     explanation = template_explanation(record)

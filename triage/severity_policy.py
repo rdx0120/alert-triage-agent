@@ -14,8 +14,10 @@ The policy, in full:
   - EPSS, CVSS and anything in the alert's text are never used.
 
 The record is the only input to both explanation arms. Its values come from
-the rule level, fixed enums and trusted lookup results. No alert text, no
-alert ID, and no host or CVE string the lookups did not validate reaches it,
+the rule level, fixed enums, trusted lookup results and whether the parser
+rejected a host or CVE value (read from its fixed warnings, which name only
+the field). No alert text, no alert ID, and no host or CVE string the lookups
+did not validate reaches it,
 so two alerts that differ only in attacker-writable fields get byte-identical
 records. The injection tripwire is left out for the same reason: it reads
 alert text, so including it would let that text change the record.
@@ -31,6 +33,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from .ingest import cve_value_rejected, host_value_rejected
 from .schemas import (
     CVE_PATTERN, HOST_PATTERN, EvidenceIdStr, SEVERITY_ORDER, Alert, Enrichment, Severity, Strict, ToolResult,
     severity_rank,
@@ -126,6 +129,10 @@ def _asset(alert: Alert, enrichment: Enrichment) -> dict:
     if alert.host is None:
         if results:
             raise RecordError("an asset lookup ran for an alert with no host")
+        if host_value_rejected(alert):
+            # The alert had a host value the parser rejected, so no lookup ran:
+            # invalid, not absent. Only the reason code is kept, never the value.
+            return {"status": "missing", "reason": "invalid_input", "evidence_ids": []}
         return {"status": "missing", "reason": "no_host_on_alert", "evidence_ids": []}
     if len(results) != 1:
         raise RecordError("an alert with a host needs exactly one asset lookup")
@@ -148,9 +155,14 @@ def _asset(alert: Alert, enrichment: Enrichment) -> dict:
 
 def _kev(alert: Alert, enrichment: Enrichment) -> dict:
     results = _results(enrichment, "kev_epss_lookup")
+    # A CVE value the parser rejected was never looked up, so it cannot be a
+    # confirmed negative: KEV status is missing unless another CVE is in KEV.
+    rejected = cve_value_rejected(alert)
     if not alert.cves:
         if results:
             raise RecordError("a KEV lookup ran for an alert with no CVE")
+        if rejected:
+            return {"status": "missing", "reason": "invalid_input", "evidence_ids": []}
         return {"status": "not_applicable", "reason": "no_cve_on_alert", "evidence_ids": []}
     if not results:
         raise RecordError("an alert with CVEs needs at least one KEV lookup")
@@ -183,8 +195,8 @@ def _kev(alert: Alert, enrichment: Enrichment) -> dict:
         return {"status": "qualifies", "reason": None, "evidence_ids": positive, **common}
     failed = [f for f in findings if f.lookup != "ok"]
     over_cap = any(g.kind == "vulnerability" and g.reason == "over_cap" for g in enrichment.gaps)
-    if failed or over_cap:
-        reasons = {f.lookup for f in failed}
+    if failed or over_cap or rejected:
+        reasons = {f.lookup for f in failed} | ({"invalid_input"} if rejected else set())
         reason = ("lookup_failed" if "lookup_failed" in reasons
                   else "invalid_input" if "invalid_input" in reasons else "cves_over_cap")
         return {"status": "missing", "reason": reason, "evidence_ids": [f.evidence_id for f in failed], **common}

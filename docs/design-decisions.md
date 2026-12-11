@@ -1495,6 +1495,15 @@ of that severity serves an analyst better than a fixed template.
   values and the evidence IDs to cite. A confirmed negative and missing
   information are different statuses: an unknown host is `missing`, never
   low-value. A factor whose lookup never ran has no evidence ID to cite.
+- **A value the parser rejected is invalid, not absent.** Ingestion drops a
+  host or CVE value that fails validation before any lookup, and records that
+  with a fixed warning naming only the field. The record reads that warning
+  and reports the factor as `missing` / `invalid_input` with nothing to cite,
+  so severity may be understated; a genuinely absent field stays
+  `no_host_on_alert` or `no_cve_on_alert`. Only the reason code reaches the
+  explanation: neither the value nor the warning text. The template says the
+  value was rejected and no lookup ran, and the model prompt explains each
+  reason code.
 - **"Changes the final level" is counterfactual:** a factor changes it when
   removing that factor alone would lower the final severity. When two raises
   from high reach the cap, both qualify and neither changes the final level

@@ -44,9 +44,10 @@ def kev_status(cve: str, status: str) -> ToolResult:
 
 def make_alert(rule_level: str, host: str | None = None, cves: tuple[str, ...] = (), *,
                alert_id: str = "synthetic-explain-1", title: str = "Synthetic rule",
-               user: str | None = None, event: dict | None = None) -> Alert:
+               user: str | None = None, event: dict | None = None, warnings: tuple[str, ...] = ()) -> Alert:
     return Alert(alert_id=alert_id, source="synthetic", rule_id="synthetic-rule", rule_title=title,
-                 rule_level=rule_level, host=host, user=user, cves=list(cves), event=event or {})
+                 rule_level=rule_level, host=host, user=user, cves=list(cves), event=event or {},
+                 ingest_warnings=list(warnings))
 
 
 def make_enrichment(alert: Alert, results: list[ToolResult], gaps: list[Gap] = ()) -> Enrichment:
@@ -68,12 +69,19 @@ _ASSET_MISSING = {
     "no_host_on_alert": "No host is named on the alert, so there was nothing to look up; the asset's value is unknown.",
     "host_not_in_inventory": "The inventory has no entry for this host, so its criticality is unknown rather than low.",
     "lookup_failed": "The asset lookup did not complete, so the asset's value is unknown.",
-    "invalid_input": "The host value could not be used for a lookup, so the asset's value is unknown.",
+    "invalid_input": "The asset lookup refused the host value, so the asset's value is unknown.",
+}
+_KEV_MISSING = {
+    "lookup_failed": "A KEV lookup did not complete, so KEV status could not be confirmed.",
+    "invalid_input": "The KEV lookup refused a CVE value, so KEV status could not be confirmed.",
+    "cves_over_cap": "Not every CVE on the alert was looked up, so KEV status could not be confirmed.",
 }
 
 
 def _asset(record: dict, f: dict) -> str:
     if f["status"] == "missing":
+        if f["reason"] == "invalid_input" and not f["evidence_ids"]:
+            return "The alert's host value was not a valid hostname, so it was never looked up; the asset's value is unknown."
         return _ASSET_MISSING[f["reason"]]
     a = f["asset"]
     text = f"{a['host']} is rated {a['criticality']} and is {a['exposure']}"
@@ -86,7 +94,9 @@ def _kev(record: dict, f: dict) -> str:
     if f["status"] == "not_applicable":
         return "No CVE is listed on the alert, so KEV is not relevant here."
     if f["status"] == "missing":
-        return "KEV status could not be confirmed, because a CVE lookup did not complete or was not made."
+        if f["reason"] == "invalid_input" and not f["evidence_ids"]:
+            return "The CVE value on the alert was not a valid CVE ID, so it was never looked up; KEV status is unknown."
+        return _KEV_MISSING[f["reason"]]
     if f["status"] == "qualifies":
         listed = ", ".join(c["cve"] for c in f["cves"] if c["in_kev"])
         return (f"{listed} appears in the KEV catalog ({f['kev_catalog_version']}), so the KEV condition is met."

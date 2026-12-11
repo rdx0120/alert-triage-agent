@@ -77,11 +77,15 @@ _MISSING_ASSET = {
     "no_host_on_alert": "The alert names no host, so no asset lookup ran and the asset's criticality is unknown.",
     "host_not_in_inventory": "The host is not in the asset inventory, so its criticality could not be established.",
     "lookup_failed": "The asset lookup failed, so the asset's criticality could not be established.",
-    "invalid_input": "The alert's host value could not be looked up, so the asset's criticality could not be established.",
+    "invalid_input": "The asset lookup rejected the alert's host value, so the asset's criticality could not be "
+                     "established.",
 }
+# invalid_input with nothing to cite: the parser rejected the value, so no lookup ran.
+_REJECTED_HOST = ("The alert's host value is not a valid hostname, so it was rejected and no asset lookup ran; "
+                  "the asset's criticality could not be established.")
 _MISSING_KEV = {
     "lookup_failed": "A KEV lookup failed and no CVE looked up is in KEV, so KEV status could not be established.",
-    "invalid_input": "A CVE value on the alert could not be looked up and no CVE looked up is in KEV, so KEV "
+    "invalid_input": "A KEV lookup rejected a CVE value on the alert and no CVE looked up is in KEV, so KEV "
                      "status could not be established.",
     "cves_over_cap": "The alert lists more CVEs than are looked up and none looked up is in KEV, so KEV status "
                      "could not be established for the rest.",
@@ -98,6 +102,8 @@ def _effect(record: SeverityRecord, factor: Factor) -> str:
 
 def _asset_text(record: SeverityRecord, f: Factor) -> str:
     if f.status == "missing":
+        if f.reason == "invalid_input" and not f.evidence_ids:
+            return _REJECTED_HOST
         return _MISSING_ASSET[f.reason]
     a = f.asset
     found = f"The asset lookup found {a.host} with criticality {a.criticality} and exposure {a.exposure}"
@@ -110,6 +116,12 @@ def _kev_text(record: SeverityRecord, f: Factor) -> str:
     if f.status == "not_applicable":
         return "The alert lists no CVE, so KEV does not apply."
     if f.status == "missing":
+        if f.reason == "invalid_input" and not f.evidence_ids:
+            if any(c.lookup == "ok" for c in f.cves):
+                return ("A CVE value on the alert is not a valid CVE ID, so no lookup ran for it, and no CVE looked "
+                        "up is in KEV; KEV status could not be established.")
+            return ("The alert's CVE value is not a valid CVE ID, so it was rejected and no KEV lookup ran; KEV "
+                    "status could not be established.")
         return _MISSING_KEV[f.reason]
     if f.status == "qualifies":
         listed = ", ".join(c.cve for c in f.cves if c.in_kev)
@@ -157,6 +169,11 @@ SYSTEM_PROMPT = (
     "found and what it did to the severity, and list as sources exactly that factor's evidence_ids. "
     "A factor with no evidence_ids cites nothing: say why there is no lookup result. Copy "
     "levels_applied and cap_applied, and write a summary of one to three sentences.\n\n"
+    "Reason codes: no_host_on_alert, the alert names no host, so no lookup ran; host_not_in_inventory, "
+    "the lookup ran and found no inventory entry; lookup_failed, the lookup ran and failed; "
+    "invalid_input, the alert's value was not valid: with no evidence_ids the parser rejected it and no "
+    "lookup ran, with evidence_ids the lookup rejected it; no_cve_on_alert, the alert lists no CVE, so KEV "
+    "does not apply; cves_over_cap, the alert lists more CVEs than are looked up.\n\n"
     "Use only the record. Do not mention EPSS, CVSS or any other score. A missing factor means the "
     "information could not be established: never describe it as low or as a negative result. Say "
     "the severity may be understated only when may_be_understated is true, and never say a critical "

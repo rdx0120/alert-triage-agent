@@ -103,12 +103,45 @@ CASES = {
         "high", None, ("not-a-cve <b>",), lambda: [kev_status("not-a-cve <b>", "invalid_input")],
         [Gap(kind="asset", reason="not_on_alert")], ("high", 0, 0, False, True),
         ("missing", "no_host_on_alert", False, []), ("missing", "invalid_input", False, [0])),
+    # The parser rejected a value: no lookup ran, and the value was invalid, not absent.
+    "host value rejected by the parser": (
+        "high", None, (), lambda: [], [Gap(kind="asset", reason="not_on_alert")],
+        ("high", 0, 0, False, True),
+        ("missing", "invalid_input", False, []), ("not_applicable", "no_cve_on_alert", False, [])),
+    "Sigma host value rejected by the parser": (
+        "high", None, (), lambda: [], [], ("high", 0, 0, False, True),
+        ("missing", "invalid_input", False, []), ("not_applicable", "no_cve_on_alert", False, [])),
+    "host reported missing by the parser": (
+        "high", None, (), lambda: [], [Gap(kind="asset", reason="not_on_alert")],
+        ("high", 0, 0, False, True),
+        ("missing", "no_host_on_alert", False, []), ("not_applicable", "no_cve_on_alert", False, [])),
+    "CVE value rejected by the parser": (
+        "high", KIOSK[0], (), lambda: [asset_ok(*KIOSK)], [], ("high", 0, 0, False, True),
+        ("does_not_qualify", None, False, [0]), ("missing", "invalid_input", False, [])),
+    "CVE value rejected beside a negative lookup": (
+        "high", None, (CVE_B,), lambda: [kev_ok(CVE_B, False)], [Gap(kind="asset", reason="not_on_alert")],
+        ("high", 0, 0, False, True),
+        ("missing", "no_host_on_alert", False, []), ("missing", "invalid_input", False, [])),
+    "CVE value rejected beside a KEV hit, at critical": (
+        "high", None, (CVE_A,), lambda: [kev_ok(CVE_A, True)], [Gap(kind="asset", reason="not_on_alert")],
+        ("critical", 1, 1, False, False),
+        ("missing", "no_host_on_alert", False, []), ("qualifies", None, True, [0])),
+}
+
+# The parser's fixed warnings for the cases above, written out here rather than imported.
+WARNINGS = {
+    "host value rejected by the parser": ("agent.name: not a valid hostname; host left empty",),
+    "Sigma host value rejected by the parser": ("event.ComputerName: not a valid hostname; host left empty",),
+    "host reported missing by the parser": ("agent.name: missing; host left empty",),
+    "CVE value rejected by the parser": ("data.vulnerability.cve: malformed CVE ID dropped",),
+    "CVE value rejected beside a negative lookup": ("data.vulnerability.cve: malformed CVE ID dropped",),
+    "CVE value rejected beside a KEV hit, at critical": ("data.vulnerability.cve: malformed CVE ID dropped",),
 }
 
 
 def case_record(name):
     rule, host, cves, results, gaps, *_ = CASES[name]
-    alert = make_alert(rule, host, cves)
+    alert = make_alert(rule, host, cves, warnings=WARNINGS.get(name, ()))
     found = results()
     return build_record(alert, make_enrichment(alert, found, gaps)), found
 
@@ -143,6 +176,22 @@ def test_values_outside_the_lookups_never_reach_the_record():
     record, _ = case_record("invalid CVE value")
     assert b"not-a-cve" not in record_bytes(record)
     assert record.factor("kev").cves[0].cve is None
+
+
+def test_the_policy_reads_the_parsers_own_warnings():
+    # If ingest changes these messages, the hand-written ones above stop matching it.
+    from triage import ingest
+    assert set(WARNINGS["host value rejected by the parser"]) <= ingest.HOST_REJECTED_WARNINGS
+    assert set(WARNINGS["Sigma host value rejected by the parser"]) <= ingest.HOST_REJECTED_WARNINGS
+    assert WARNINGS["CVE value rejected by the parser"] == (ingest.CVE_REJECTED_WARNING,)
+    assert not set(WARNINGS["host reported missing by the parser"]) & ingest.HOST_REJECTED_WARNINGS
+
+
+def test_only_the_reason_code_of_a_rejection_reaches_the_record():
+    for name in ("host value rejected by the parser", "CVE value rejected by the parser"):
+        data = record_bytes(case_record(name)[0])
+        assert b"invalid_input" in data
+        assert b"hostname" not in data and b"left empty" not in data and b"dropped" not in data
 
 
 def test_epss_is_not_in_the_record():
