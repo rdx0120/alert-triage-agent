@@ -16,7 +16,7 @@ from triage.audit import audit_records, dumps_line, write_audit_log
 from triage.backends import HeuristicBackend
 from triage.config import REPO_ROOT
 from triage.guardrails import build_summary
-from triage.schemas import Anomaly, ContainmentAction, InjectionSignal, MissingItem, NextStep
+from triage.schemas import ContainmentAction, InjectionSignal, MissingItem, NextStep, SummaryAnomaly
 
 V1_FIXTURE = REPO_ROOT / "tests" / "data" / "audit_v1_heuristic.jsonl"
 SUMMARY_KEYS = COMMON_KEYS + [
@@ -124,7 +124,7 @@ BAD_SUMMARIES = [
     ("asset", lambda s: _assigned(s, "asset", object()), INVALID),
     ("alert_id", lambda s: s.model_copy(update={"alert_id": "other-alert"}), MISMATCH),
     ("run_id", lambda s: s.model_copy(update={"run_id": "f" * 32}), MISMATCH),
-    ("line_cap", lambda s: s.model_copy(update={"anomalies": [max(get_args(Anomaly), key=len)] * 300}),
+    ("line_cap", lambda s: s.model_copy(update={"anomalies": [max(get_args(SummaryAnomaly), key=len)] * 300}),
      "audit record exceeds MAX_AUDIT_LINE_BYTES"),
 ]
 
@@ -153,14 +153,21 @@ def test_bad_summary_writes_nothing(make, message, tmp_path, settings, tools):
 def test_summary_text_never_written(tmp_path, settings, tools):
     """Model text, the technique name, or the asset host or owner reaches the log."""
     result, alert, summary = _fixture_run(settings, tools)
+    # The policy explanation is code text, but it names inventory hosts: it is
+    # marked too, and the severity rationale stays equal to its summary.
+    ex = summary.severity_explanation
+    marked_ex = ex.model_copy(update={
+        "summary": f"because {MARKER}",
+        "factors": [f.model_copy(update={"text": f"{f.factor} {MARKER}"}) for f in ex.factors]})
     marked = summary.model_copy(update={
         "severity": summary.severity.model_copy(update={"rationale": f"because {MARKER}"}),
+        "severity_explanation": marked_ex,
         "technique": summary.technique.model_copy(update={"name": f"name {MARKER}"}),
         "asset": summary.asset.model_copy(update={"host": f"host-{MARKER}", "owner": f"Owner {MARKER}"}),
         "next_steps": [NextStep(step=f"step {MARKER}", sources=["rule_level"])],
         "containment": [ContainmentAction(action=f"isolate {MARKER}")],
         "missing_data": [MissingItem(kind="other", description=f"missing {MARKER}", origin="model")]})
-    assert marked.model_dump_json().count(MARKER) == 7
+    assert marked.model_dump_json().count(MARKER) == 10
     path = _private_dir(tmp_path) / "audit.jsonl"
     write_audit_log(result, alert, path, summary=marked)
     data = path.read_bytes()
@@ -175,9 +182,9 @@ def test_summary_values_written_as_plain_str(settings, tools):
         pass
     result, alert, summary = _fixture_run(settings, tools)
     bad = summary.model_copy(update={"severity": summary.severity.model_copy(
-        update={"sources": [Sneaky("rule_level")]})})
+        update={"sources": [Sneaky(s) for s in summary.severity.sources]})})
     record = audit_records(result, alert, summary=bad)[-1]
-    assert [type(s) for s in record["triage.severity.sources"]] == [str]
+    assert [type(s) for s in record["triage.severity.sources"]] == [str] * len(summary.severity.sources)
 
 
 def test_largest_summary_record_fits(settings, tools):
@@ -191,7 +198,10 @@ def test_largest_summary_record_fits(settings, tools):
         "technique": summary.technique.model_copy(update={"technique_id": "T1234.567", "basis": "rule_mapping",
                                                           "origin": "model"}),
         "asset": summary.asset.model_copy(update={"criticality": "critical", "exposure": "internet-facing"}),
-        "anomalies": [max(get_args(Anomaly), key=len)] * 9,
+        # No policy explanation: the audit record never carries one, and
+        # without it the summary has the shape made before DD-039.
+        "severity_explanation": None,
+        "anomalies": [max(get_args(SummaryAnomaly), key=len)] * len(get_args(SummaryAnomaly)),
         "injection_suspected": True, "injection_signals": [max(get_args(InjectionSignal), key=len)] * 8,
         "next_steps": [NextStep(step="s", sources=["rule_level"])] * 8,
         "containment": [ContainmentAction(action="c")] * 5,

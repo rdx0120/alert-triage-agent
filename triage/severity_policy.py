@@ -1,6 +1,7 @@
 """Severity calculated by code, and the record that explains it (DD-038).
 
-Development prototype: nothing in the triage pipeline calls this module yet.
+The output guardrails (triage.guardrails) use the record's final severity as
+the summary's severity, before the injection tripwire (DD-039).
 
 The policy, in full:
   - Start at the detection rule's level. Severity is never below it.
@@ -35,8 +36,8 @@ from pydantic import Field
 
 from .ingest import cve_value_rejected, host_value_rejected
 from .schemas import (
-    CVE_PATTERN, HOST_PATTERN, EvidenceIdStr, SEVERITY_ORDER, Alert, Enrichment, Severity, Strict, ToolResult,
-    severity_rank,
+    CVE_PATTERN, HOST_PATTERN, EvidenceIdStr, SEVERITY_ORDER, Alert, Enrichment, FactorName, FactorReason,
+    FactorStatus, Severity, Strict, ToolResult, severity_rank,
 )
 
 POLICY_ID = "severity-policy-1"
@@ -55,10 +56,6 @@ POLICY_TEXT = (
 HIGH_VALUE_CRITICALITY = ("high", "critical")
 HIGH_VALUE_EXPOSURE = "internet-facing"
 
-FactorName = Literal["asset", "kev"]
-FactorStatus = Literal["qualifies", "does_not_qualify", "missing", "not_applicable"]
-FactorReason = Literal["no_host_on_alert", "host_not_in_inventory", "lookup_failed", "invalid_input",
-                       "no_cve_on_alert", "cves_over_cap"]
 LookupOutcome = Literal["ok", "lookup_failed", "invalid_input"]
 
 _FAILED = {"error": "lookup_failed", "invalid_input": "invalid_input"}

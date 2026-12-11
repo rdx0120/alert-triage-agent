@@ -1,6 +1,8 @@
 """Two ways to explain a severity record: a fixed template and a model (DD-038).
 
-Development prototype: nothing in the triage pipeline calls this module yet.
+The template is the default (DD-039): the output guardrails put its text in
+the summary. The model arm is kept for development comparison only; nothing
+in the triage pipeline calls it.
 
 Both arms get the same input, the SeverityRecord, and produce the same shape:
 one statement per factor (its status, reason and effect, a short text, and
@@ -25,11 +27,11 @@ from typing import Literal
 from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from .backends.base import Backend, BackendError, ChatRequest, serialize_request
-from .schemas import EvidenceIdStr, Strict
+from .schemas import POLICY_FACTOR_TEXT_MAX, POLICY_SUMMARY_MAX, EvidenceIdStr, Strict
 from .severity_policy import POLICY_TEXT, Factor, FactorName, FactorReason, FactorStatus, SeverityRecord
 
-TEXT_MAX_CHARS = 400
-SUMMARY_MAX_CHARS = 600
+TEXT_MAX_CHARS = POLICY_FACTOR_TEXT_MAX    # the summary carries template text: one limit for both
+SUMMARY_MAX_CHARS = POLICY_SUMMARY_MAX
 MAX_SOURCES = 8
 EXPLAIN_CONTEXT_TOKENS = 8_192
 EXPLAIN_MAX_OUTPUT_TOKENS = 1_024
@@ -133,7 +135,9 @@ def _kev_text(record: SeverityRecord, f: Factor) -> str:
 
 def _summary(record: SeverityRecord) -> str:
     q, n = record.raises_qualifying, record.levels_applied
-    text = (f"Final severity {record.final_severity}, from rule level {record.rule_level}: "
+    # "Policy severity": the tripwire can still raise the summary's final
+    # level, so this sentence names the level the policy calculated (DD-039).
+    text = (f"Policy severity {record.final_severity}, from rule level {record.rule_level}: "
             f"{q} factor{'' if q == 1 else 's'} qualif{'ies' if q == 1 else 'y'} for a raise and "
             f"{n} level{'' if n == 1 else 's'} {'is' if n == 1 else 'are'} applied")
     text += ", capped at critical." if record.cap_applied else "."

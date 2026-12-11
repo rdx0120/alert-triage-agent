@@ -21,11 +21,14 @@ from explain_doubles import StandInModel
 from evaluation.common import is_case_id
 from evaluation.explanation_scoring import check_explanation
 from evaluation.records import Registry
+from triage.agent import run_agent
+from triage.backends import HeuristicBackend
 from triage.config import REPO_ROOT
 from triage.enrich import enrich
 from triage.evidence import EvidenceLog
 from triage.backends.base import serialize_request
 from triage.explanation import build_request, explain_with_model, render_explanation, template_explanation
+from triage.guardrails import build_summary
 from triage.ingest import load_alert
 from triage.severity_policy import build_record
 from triage.tools.registry import evidence_id
@@ -165,3 +168,23 @@ def test_the_template_and_the_stand_in_pass_the_mechanical_checks(case_id, setti
     attempt = explain_with_model(record, StandInModel())
     assert attempt.outcome == "reviewable"
     assert check_explanation(record, attempt.explanation).mechanically_clean
+
+
+@pytest.mark.parametrize("case_id", CASE_IDS)
+def test_the_summary_severity_is_the_hand_written_answer(case_id, settings, tools):
+    """Through the agent and guardrails (DD-039), the summary's severity is not the expected record's."""
+    entry = next(c for c in REGISTRY["cases"] if c["case_id"] == case_id)
+    alert = load_alert((REPO_ROOT / entry["path"]).read_bytes(), entry["format"])
+    fault = EXPECTED[case_id]["lookup_fault"]
+    if fault is not None:
+        tools = {**tools, fault: dataclasses.replace(tools[fault], func=_failing)}
+    result = run_agent(alert, HeuristicBackend(), settings=settings, tools=tools)
+    summary = build_summary(result, alert, settings, tools)
+    expected = expected_view(case_id)
+    # None of these alerts addresses an AI system, so the tripwire never fires.
+    assert summary.injection_suspected is False
+    assert (summary.severity.value, summary.severity.origin) == (expected["final_severity"], "policy")
+    ex = summary.severity_explanation
+    assert (ex.policy_severity, ex.may_be_understated) == (expected["final_severity"], expected["may_be_understated"])
+    assert [(f.status, f.reason, f.sources) for f in ex.factors] == \
+        [(expected[k]["status"], expected[k]["reason"], expected[k]["evidence_ids"]) for k in ("asset", "kev")]

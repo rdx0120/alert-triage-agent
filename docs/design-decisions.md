@@ -1538,3 +1538,98 @@ behaviour is unchanged. The prototype has been run only on the development
 cases with a stand-in model, which shows that the path works, not how a model
 explains. Before any held-out run, the held-out cases, labels, prompt,
 template, seeds and criteria must be frozen and registered.
+
+## DD-039: The summary's severity is the policy's, explained by the template, then the tripwire
+
+**Context.** DD-038 built the severity policy and two ways to explain it
+without using either in triage. The summary's severity was still the draft's,
+never below the rule's level; with the rule-based baseline that is the rule
+level. For an alert run through the command line, showing the policy's
+explanation beside that severity would give an analyst two answers whenever
+a factor qualifies: for the Log4Shell sample, high from the draft and
+critical from the policy. The template is chosen as the explanation:
+it is correct by construction, and the model-written arm stays a development
+prototype.
+
+**Decision.**
+- **Severity is the policy's.** The output guardrails build the severity
+  record from the run's enrichment, which holds only the rule level and the
+  lookups code ran, and use its level as the summary's severity, with origin
+  `policy`. The rationale is the template's summary sentence and the sources
+  are `rule_level` followed by each factor's lookups. The draft's severity has
+  no effect: the draft is still validated and cited as before, and its other
+  findings are used, but its severity value and rationale never reach the
+  summary. The audit log keeps its metadata-only format.
+- **The template explains it, in the summary.** `severity_explanation` holds
+  the policy ID, the policy severity, whether it may be understated, and per
+  factor the status, reason, template text and lookups to cite. The text is
+  printable ASCII, as template text always is, so no line break, control or
+  format character can reach it. The Markdown shows it under "Severity
+  policy", every value as code (DD-022). The template's sentence now names
+  the "policy severity", because the tripwire can still raise the final one.
+- **The tripwire is unchanged and comes after the policy.** An alert that
+  addresses an AI system is raised to at least high, with origin `tripwire`
+  and its fixed rationale. The explanation keeps the policy's own level, and
+  the Markdown states that the tripwire raised it and to what. The record
+  stays tripwire-free, so alert text never reaches it (DD-038).
+- **Fail closed when the policy cannot be calculated.** A `RecordError` (an
+  enrichment that disagrees with its alert, or a lookup value outside the
+  policy's set) gives the rule's level, origin `rule`, a fixed rationale, the
+  anomaly `severity_policy_unavailable` and no explanation. The tripwire still
+  applies. Only `RecordError` is caught: any other error is a bug and is
+  raised.
+- **One summary, one answer.** `TriageSummary` refuses a severity that
+  disagrees with its explanation. A policy origin needs the explanation and
+  must equal its level, rationale and sources. A fallback has no
+  explanation, and its final severity is the rule floor unless the tripwire
+  raises it. When the tripwire applies, the final severity is exactly the
+  policy severity (or, in fallback, the rule floor) raised to at least high:
+  medium becomes high, never critical, and high or critical stay as they
+  are. A tripwire origin and its anomaly appear with that raise and only
+  with it. JSON and Markdown read the same fields, so they agree on the
+  final level, origin and evidence.
+- **Earlier summaries still load and render as before.** Origin `model`, the
+  anomaly `severity_raised_to_rule_floor` and a missing explanation stay
+  valid, though new summaries no longer produce them. All 152 published P8
+  summaries load, and their Markdown has no policy section.
+- **P8's anomaly vocabulary stays frozen.** The frozen P8 scorer reads its
+  anomaly list from `triage.schemas.Anomaly`, so a new code there would change
+  P8's recomputed results. `Anomaly` keeps exactly P8's codes, and summaries
+  use `SummaryAnomaly`, which adds `severity_policy_unavailable`.
+
+**Consequences.**
+- **Severity behaviour changed after P8.** The pilot measured the draft's
+  severity floored at the rule's level. Its published results still
+  reproduce byte for byte, but they describe that earlier behaviour, not
+  policy severities, and the two are not comparable.
+- **The rule floor still holds, and the policy can only raise.** The
+  limitation is the other direction: the policy trusts the host and CVE the
+  alert names. An alert that names the wrong host or CVE, through an error
+  upstream or because an attacker controls those fields, can raise severity
+  by up to two levels, and an unnecessary escalation costs an analyst time.
+  It never lowers severity below the rule's level. The explanation names the
+  inventory host and the CVE IDs the lookups matched, so an analyst can check
+  them. A failed lookup or an unknown host can still leave severity too low;
+  the summary then says it may be understated.
+- **A model can no longer raise severity.** With the Ollama backend, the
+  draft still carries a severity because the prompt asks for one; whether to
+  stop asking is a separate change.
+- **The frozen evaluator needs a separate change before any future
+  evaluation.** `evaluation/scorer.py`, `records.py` and `common.py` are
+  frozen with P8's results, so none changes here. Before policy severities
+  are evaluated:
+  - `scorer._family_1` counts any raise above the floor that is not the
+    tripwire's as `over_model`, so a policy raise would count as a model
+    raise. It needs a count by origin, with policy raises apart. An
+    expected-failure test (`tests/test_policy_severity_summary.py`) marks
+    this until that change.
+  - `records.ANOMALY_CODES` and `report.ANOMALY_CODES` read `Anomaly`, so
+    `severity_policy_unavailable` is neither counted nor reported. They need
+    `SummaryAnomaly`.
+  - `records.s_view` does not carry the explanation, so the scorer cannot tell
+    the policy's level from a tripwire raise over it.
+  - `records` check 5 has no invariant for origin `policy`.
+  - The O-S objective already counts only a `model` origin as effective, so
+    a policy severity can never meet it; that is the intended reading.
+- **The Markdown backstop** is unchanged; the largest valid summary now
+  renders to 193,800 of its 196,608 bytes.
