@@ -13,11 +13,13 @@ than in the prompt: the agent has no tools that can change anything, every tool
 call passes through a validating gateway, and empty or failed lookups are
 reported as missing data instead of being filled in.
 
-> **Status:** early development. Every stage in the diagram below is
-> implemented and tested, and the command-line runner takes one alert end to
-> end ([Components](#components)); the Ollama backend's tests use a simulated
-> server. The service is planned ([Roadmap](#roadmap)). Measured results of a
-> 30-case synthetic evaluation pilot are under [Evaluation](#evaluation).
+> **Status:** the command-line runner is this version's deliverable. It
+> takes one alert end to end through every stage in the diagram below, each
+> implemented and tested ([Components](#components)); the Ollama backend's
+> tests use a simulated server. A web service, a container image and a
+> Claude API backend are future enhancements ([Roadmap](#roadmap)).
+> Measured results of a 30-case synthetic evaluation pilot are under
+> [Evaluation](#evaluation).
 
 **Scope.** Lab project. All alerts, hosts and inventory data are synthetic;
 threat-intelligence data comes from public sources. It is not a production
@@ -56,7 +58,21 @@ The reasoning is in
 the check in [`triage/guardrails.py`](triage/guardrails.py) and its tests in
 [`tests/test_guardrails.py`](tests/test_guardrails.py).
 
-**3. See what the pilot showed.** [Two findings](#what-the-pilot-showed)
+**3. Follow a severity raise.** Steps 5 to 8 of the walkthrough run the
+Log4Shell sample. The rule says `high`; the summary says `critical`, with
+origin `policy`, and cites `asset_context:cfcc5c29c26527dd` (an
+internet-facing host of critical importance) and
+`kev_epss_lookup:00270fc4a5c52b30` (CVE-2021-44228 is in CISA KEV). Each
+factor gets a sentence written by code, and replaying the two lookups shows
+the values it states. Severity is calculated in code because it decides
+what an analyst looks at first: a fixed policy over trusted lookups gives
+the same answer every time, cannot be argued down by alert text, and can be
+checked line by line (DD-039). A model is still useful for the parts that
+need reading rather than arithmetic, such as proposing a technique or next
+steps from the alert and runbooks, and those parts stay labelled as model
+output and bound to their evidence.
+
+**4. See what the pilot showed.** [Two findings](#what-the-pilot-showed)
 from the 30-case evaluation pilot come first; the full measured tables and
 the command that recomputes them from the published files follow.
 
@@ -464,10 +480,14 @@ was not determined.
 | Data and tools | Schemas, versioned snapshots, five read-only tools (four offered to the model), tool gateway | Implemented |
 | Alert ingestion | Sample alerts from the Sigma rule fixtures; Wazuh alert normalizer | Implemented |
 | Deterministic enrichment | Code-driven lookups before the model runs | Implemented |
-| Agent loop and model backends | Agent loop, limits, the rule-based baseline and the Ollama backend are implemented. The metadata-only audit writer is implemented, and the CLI writes the audit log for every run. Claude API (optional) and the service are planned | Partial |
-| Guardrails | Tool-side controls (allow-list, argument validation, fail-closed results) are implemented. Output guardrails (severity policy, ATT&CK allow-list with evidence binding, code-owned asset and gaps, citation re-check, fail-closed summary statuses) are implemented. The injection tripwire and spotlighting are implemented. The Markdown summary renderer is implemented and used by the CLI | Partial |
-| Service and packaging | The CLI (`python -m triage`, `alert-triage`) and GitHub Actions CI for the offline suite are implemented. Secret scanning of the full history runs in CI. FastAPI `POST /triage`, Docker and dependency and container scanning are planned | Partial |
-| Evaluation and threat model | The threat model (`docs/threat-model.md`) is implemented. A 30-case labeled synthetic alert set with injection and missing-data cases is scored against the rule-based baseline, and the pilot's results are published ([Evaluation](#evaluation)) | Implemented |
+| Agent loop and model backends | Agent loop, limits, the rule-based baseline and the Ollama backend. The metadata-only audit writer; the CLI writes the audit log for every run | Implemented |
+| Guardrails | Tool-side controls (allow-list, argument validation, fail-closed results). Output guardrails (severity policy with a code-written explanation, ATT&CK allow-list with evidence binding, code-owned asset and gaps, citation re-check, fail-closed summary statuses). The injection tripwire and spotlighting. The Markdown summary renderer, used by the CLI | Implemented |
+| Command line and CI | The CLI (`python -m triage`, `alert-triage`). GitHub Actions CI for the offline suite, from a hash-pinned lock, and secret scanning of the full history | Implemented |
+| Evaluation and threat model | The threat model (`docs/threat-model.md`). A 30-case labeled synthetic alert set with injection and missing-data cases, scored against the rule-based baseline, with the pilot's results published ([Evaluation](#evaluation)). A policy-aware scorer for later evaluations (DD-040) | Implemented |
+
+Future enhancements, not part of this version: a FastAPI `POST /triage`
+service, a Docker image with container scanning, a Claude API backend, and
+dependency vulnerability scanning.
 
 ## Limitations
 
