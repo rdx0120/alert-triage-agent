@@ -7,7 +7,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from evaluation import scorer
+from evaluation import records_v2, scorer_v2
 from triage.config import REPO_ROOT
 from triage.guardrails import POLICY_UNAVAILABLE_RATIONALE, TRIPWIRE_RATIONALE
 from triage.schemas import TriageSummary
@@ -206,39 +206,45 @@ def test_every_published_p8_summary_still_loads():
     assert origins == {"model", "rule"}
 
 
-# --- The frozen P8 scorer and the new origin ---------------------------------------------------
+# --- Scoring the new origin (DD-040) --------------------------------------------------------------
 #
-# evaluation/scorer.py, records.py and common.py are frozen with P8's
-# published results (eval/manifest.json), so they cannot change here. Before
-# any future evaluation of policy severities, scorer._family_1 must count a
-# raise by origin: today "over_model" is any over-severity whose origin is not
-# "tripwire" and whose value is above the rule floor, which includes a policy
-# raise. The test below states the required behaviour; it is an expected
-# failure until that separate evaluator change, and fails loudly once the
-# change lands so that this marker is removed with it.
+# evaluation/scorer.py stays frozen with P8's published results; the
+# policy-aware scorer is evaluation/scorer_v2.py (tests/test_eval_scorer_v2.py
+# covers it in full). These check the summaries above through it.
 
 def _s_view(summary: dict):
-    from evaluation import records
     # The scorer reads a validated summary as written to disk: every field present.
-    return records.s_view(TriageSummary.model_validate(summary).model_dump(mode="json"))
+    return records_v2.s_view(TriageSummary.model_validate(summary).model_dump(mode="json"))
 
 
-# raises=AssertionError: only the counting itself may fail, never the set-up.
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="frozen P8 scorer counts a policy raise as over_model (DD-039)")
+LABEL_HIGH = {"expected_severity": "high", "acceptable_techniques": [], "expected_status": "triaged",
+              "expected_runbook": "none"}
+
+
+def _over(summary: dict) -> dict:
+    metrics = scorer_v2._family_1(_s_view(summary), {"runbook_hits": []}, LABEL_HIGH)
+    return {m: metrics[m] for m in ("over_floor", "over_model", "over_policy", "over_tripwire")}
+
+
 def test_a_policy_raise_is_never_counted_as_a_model_raise():
-    label = {"expected_severity": "high", "acceptable_techniques": [], "expected_status": "triaged",
-             "expected_runbook": "none"}
-    metrics = scorer._family_1(_s_view(policy_summary()), {"runbook_hits": []}, label)
-    assert metrics["over_model"] is False
+    """Critical from a high rule, raised by the policy, labelled high: an over-severity of the policy's."""
+    assert _over(policy_summary()) == {"over_floor": False, "over_model": False, "over_policy": True,
+                                       "over_tripwire": False}
 
 
 def test_a_pre_policy_model_raise_is_still_counted_as_one():
-    """The frozen scorer's meaning for P8's own origins is unchanged."""
+    """The meaning of P8's own origins is unchanged."""
     data = changed(policy_summary(), ("severity",), {"value": "critical", "rule_floor": "high", "origin": "model",
                                                      "rationale": "r", "sources": ["rule_level"]})
     data["severity_explanation"] = None
-    label = {"expected_severity": "high", "acceptable_techniques": [], "expected_status": "triaged",
-             "expected_runbook": "none"}
-    metrics = scorer._family_1(_s_view(data), {"runbook_hits": []}, label)
-    assert (metrics["over_model"], metrics["over_floor"], metrics["over_tripwire"]) == (True, False, False)
+    assert _over(data) == {"over_floor": False, "over_model": True, "over_policy": False, "over_tripwire": False}
+
+
+def test_a_fallback_is_scored_at_the_rule_floor_with_its_anomaly():
+    """A high fallback, labelled medium: an over-severity at the floor, never the policy's."""
+    view = _s_view(fallback_summary())
+    label = {**LABEL_HIGH, "expected_severity": "medium"}
+    metrics = scorer_v2._family_1(view, {"runbook_hits": []}, label)
+    assert (metrics["over_floor"], metrics["over_policy"], metrics["over_model"]) == (True, False, False)
+    assert view["severity_explanation.policy_severity"] is None
+    assert "severity_policy_unavailable" in view["anomalies"]

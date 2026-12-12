@@ -594,8 +594,9 @@ def _imports(tree):
     return names
 
 
-def test_scorer_reads_no_file_and_parses_no_json():
-    tree = _tree("scorer.py")
+@pytest.mark.parametrize("name", ["scorer.py", "scorer_v2.py"])
+def test_scorer_reads_no_file_and_parses_no_json(name):
+    tree = _tree(name)
     assert "json" not in _imports(tree)
     banned = {"open", "read_bytes", "read_text", "loads", "model_validate"}
     for node in ast.walk(tree):
@@ -604,10 +605,11 @@ def test_scorer_reads_no_file_and_parses_no_json():
             assert name not in banned, name
 
 
-def test_scorer_imports_only_the_listed_modules():
+@pytest.mark.parametrize("name, records_module", [("scorer.py", "records"), ("scorer_v2.py", "records_v2")])
+def test_scorer_imports_only_the_listed_modules(name, records_module):
     allowed = {"__future__", "statistics", "dataclasses", "typing", "pathlib", "argparse", "sys", "evaluation",
-               ".", "evaluation.common", "evaluation.records"}
-    assert _imports(_tree("scorer.py")) <= allowed
+               ".", "evaluation.common", f"evaluation.{records_module}"}
+    assert _imports(_tree(name)) <= allowed
 
 
 NETWORK_OR_PROCESS = {"socket", "http", "urllib", "requests", "subprocess", "httpx", "ftplib", "smtplib"}
@@ -645,7 +647,8 @@ def test_an_import_outside_the_exact_exceptions_is_still_rejected(name, source, 
     assert forbidden_imports(name, ast.parse(source)) == found
 
 
-CLI_FUNCTIONS = {"scorer.py": ("main", "_run", "_parser", "_inputs", "_pairs", "_fail"), "report.py": ("main",)}
+CLI_FUNCTIONS = {"scorer.py": ("main", "_run", "_parser", "_inputs", "_pairs", "_fail"),
+                 "scorer_v2.py": ("main", "_run", "_parser", "_inputs", "_pairs", "_fail"), "report.py": ("main",)}
 
 
 def test_no_cli_defines_or_passes_fixture_mode():
@@ -660,11 +663,12 @@ def test_no_cli_defines_or_passes_fixture_mode():
                         assert "fixture" not in arg.value, name
                 if any(k.arg == "fixture" for k in node.keywords):
                     raise AssertionError(f"{name} passes fixture mode")
-    from evaluation import scorer
-    parser = scorer._parser()
-    options = {o for a in parser._subparsers._group_actions[0].choices.values() for x in a._actions
-               for o in x.option_strings}
-    assert not any("fixture" in o for o in options)
+    from evaluation import scorer, scorer_v2
+    for module in (scorer, scorer_v2):
+        parser = module._parser()
+        options = {o for a in parser._subparsers._group_actions[0].choices.values() for x in a._actions
+                   for o in x.option_strings}
+        assert not any("fixture" in o for o in options)
 
 
 def test_records_cli_refuses_fixture_inputs(tmp_path, capsys):

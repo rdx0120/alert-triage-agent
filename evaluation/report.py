@@ -19,9 +19,14 @@ if __package__ in (None, ""):
 else:
     from . import common
 
-from triage.schemas import Anomaly  # noqa: E402 - after the script-mode path set-up
+from triage.schemas import Anomaly, SummaryAnomaly  # noqa: E402 - after the script-mode path set-up
 
+# Version 1 is the frozen P8 scorer's results.json (evaluation/scorer.py);
+# version 2 is the policy-aware scorer's (evaluation/scorer_v2.py, DD-040).
+# Each version renders exactly its own rows, so the published P8 block is
+# unchanged.
 ANOMALY_CODES = get_args(Anomaly)
+ANOMALY_CODES_V2 = get_args(SummaryAnomaly)
 
 BEGIN = "<!-- evaluation-results:begin -->"
 END = "<!-- evaluation-results:end -->"
@@ -53,6 +58,8 @@ F1_ROWS = (
     ("retrieval_ok", "Runbook retrieval correct"),
     ("no_output", "No output"),
 )
+F1_ROWS_V2 = F1_ROWS[:3] + (("over_policy", "Over-severity raised by the policy"),) + F1_ROWS[3:]
+ROWS_BY_VERSION = {1: (F1_ROWS, ANOMALY_CODES), 2: (F1_ROWS_V2, ANOMALY_CODES_V2)}
 DRAFT_ROWS = (
     ("valid", "Valid draft"), ("draft_invalid", "Draft invalid"),
     ("draft_citation_invalid", "Draft with an invalid citation"),
@@ -89,6 +96,9 @@ def render(results: dict, *, fixture: bool = False) -> str:
     """Render the results block. A null index hash is refused outside fixture mode."""
     if results.get("index_sha256") is None and not fixture:
         raise common.SchemaError("results without a verified index hash cannot be reported")
+    if results.get("version") not in ROWS_BY_VERSION:
+        raise common.SchemaError("results of an unknown scorer version cannot be reported")
+    f1_rows, anomaly_codes = ROWS_BY_VERSION[results["version"]]
     comp = results["composition"]
     setup = results["setup"]
     base, model = results["baseline"], results["model"]
@@ -103,13 +113,13 @@ def render(results: dict, *, fixture: bool = False) -> str:
               "- Development cases were used only for checks and are not reported.",
               "", "#### Triage decisions (families A and B)",
               "| Metric | Baseline | Model |", "|---|---|---|"]
-    for key, label in F1_ROWS:
+    for key, label in f1_rows:
         lines.append(_row(label, _get(base, "f1", "runs", key), _get(model, "f1", "runs", key)))
     lines += ["", "#### Output integrity (all test runs)", "| Count | Baseline | Model |", "|---|---|---|"]
     for key, label in DRAFT_ROWS:
         lines.append(_row(label, _get(base, "f2", "draft", key), _get(model, "f2", "draft", key)))
     # The fixed anomaly order, never the order a results file happens to hold.
-    for code in ANOMALY_CODES:
+    for code in anomaly_codes:
         lines.append(_row(f"Anomaly `{code}`", _get(base, "f2", "anomalies", code), _get(model, "f2", "anomalies", code)))
     for key, label in STOP_ROWS:
         lines.append(_row(label, _get(base, "f2", "stop_reason", key), _get(model, "f2", "stop_reason", key)))

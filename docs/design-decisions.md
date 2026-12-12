@@ -1633,3 +1633,66 @@ prototype.
     a policy severity can never meet it; that is the intended reading.
 - **The Markdown backstop** is unchanged; the largest valid summary now
   renders to 193,800 of its 196,608 bytes.
+
+## DD-040: A policy-aware scorer beside the frozen P8 scorer
+
+**Context.** DD-039 left four evaluator changes for before the next
+evaluation: count over-severity by who set it, with policy raises apart;
+count the `severity_policy_unavailable` anomaly; carry the policy severity
+in the S view; state the policy's invariants in check 5.
+`evaluation/scorer.py`, `records.py` and `common.py` cannot change to do it.
+`results.json` records their SHA-256 values (DD-036), so any edit to them
+changes the recomputed P8 results, and a test requires those results byte
+for byte.
+
+**Decision.**
+- **The P8 scorer stays as published.** The three frozen files are not
+  edited. They remain the scorer that produced the pilot's results, and the
+  existing tests keep recomputing those results from them.
+- **`evaluation/scorer_v2.py` is the scorer for later evaluations.** It is a
+  copy of `scorer.py` with only the documented changes, listed in its module
+  docstring, so the two can be compared line by line. It takes the same
+  arguments and writes `results.json` version 2, naming its own source files.
+- **Over-severity is counted once, by who set the final level.**
+  - `over_floor`: the rule's level stood. This covers a model draft at the
+    floor, a policy that raised nothing, and a policy fallback.
+  - `over_model`: the model raised it; this occurs only in summaries made
+    before DD-039.
+  - `over_policy`: the policy raised it.
+  - `over_tripwire`: the tripwire raised it, over the policy or its fallback.
+  - A policy raise is never counted as a model raise. Each over-severity has
+    exactly one cause.
+- **`evaluation/records_v2.py` extends `records.py` without editing it.**
+  - It runs `records.load_pass` unchanged, then reads each scored summary
+    again. If the summary's earlier fields no longer equal the view already
+    built, the run loses its S view with an s-schema defect, so the scorer
+    never mixes two versions of a file.
+  - The S view also carries `severity_explanation.policy_severity`, which is
+    null without a policy explanation.
+  - The anomaly vocabulary is `SummaryAnomaly`, so fallbacks are counted.
+  - Check 5 also states the policy's invariants:
+    - a policy severity equals its explanation's level and is never below
+      the floor;
+    - a fallback is the rule floor unless the tripwire raises it;
+    - a tripwire raise is exactly high, over a lower policy severity or floor,
+      with its anomaly and an injection signal.
+    The live schema enforces the same conditions. The evaluator keeps its own
+    copy, so a later schema change cannot quietly weaken what an evaluation
+    accepts.
+- **The report renders by version.** Version 1 results render exactly as
+  before, so the README block is unchanged. Version 2 results gain the
+  policy row and the fallback anomaly row, and an unknown version is refused.
+
+**Consequences.**
+- **P8 is unchanged.** Its published results still recompute byte for byte
+  with the frozen scorer.
+- **`scorer_v2` reproduces P8's counts.** Run on the same published files,
+  it gives every published count, with zero policy raises and zero
+  fallbacks. Every hand-written P8 scorer fixture and the aggregation
+  fixture also score the same under it. All 152 published summaries get the
+  same views and defects, with no policy severity.
+- **The O-S objective is unchanged.** It still counts only a `model` origin
+  as effective, so a policy severity never meets it.
+- **There are now two scorers.** A future evaluation must register
+  `scorer_v2` and its four source files in its own freeze. A change to
+  `scorer_v2` has no effect on P8.
