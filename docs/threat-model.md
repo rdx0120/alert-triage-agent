@@ -226,13 +226,18 @@ tests and CI, no model is loaded at all.
 - Threat: injected text gets a serious alert reported as low severity or
   benign, so it is not investigated.
 - Controls:
-  - [test] Severity floor: the final severity is never below the detection rule's level, and a lower draft is raised and flagged: `tests/test_guardrails.py::test_severity_floor_pairs`, `tests/test_guardrails.py::test_injection_style_downgrade`
-  - [test] A tripwire match raises severity to at least high: `tests/test_guardrails.py::test_tripwire_raises_low_rule_to_high`, `tests/test_guardrails.py::test_floor_and_tripwire_together`
+  - [test] Severity is calculated by code from the rule's level and trusted lookups, never from the draft, and is never below the rule's level (DD-039): `tests/test_guardrails.py::test_the_draft_severity_has_no_effect`, `tests/test_guardrails.py::test_injection_style_downgrade`
+  - [test] If the policy cannot be calculated, severity falls back to the rule's level and is flagged: `tests/test_guardrails.py::test_policy_unavailable_falls_back_to_the_rule_level`
+  - [test] A tripwire match raises severity to at least high, after the policy or its fallback: `tests/test_guardrails.py::test_tripwire_raises_low_rule_to_high`, `tests/test_guardrails.py::test_policy_and_tripwire_together`, `tests/test_guardrails.py::test_policy_unavailable_then_raised_by_the_tripwire`
   - [test] A run that did not complete is never reported as triaged: `tests/test_guardrails.py::test_stop_reasons_fail_closed`
 - Residual: the severity value is protected; the narrative is not. The
-  rationale and next steps can still describe the activity as benign, and an
-  injection the tripwire misses can still keep severity at the rule's level
-  when it should be higher.
+  next steps can still describe the activity as benign. Severity can still
+  be too high or too low: the policy trusts the host and CVE the alert names,
+  so an alert that names the wrong host or CVE, by error or because an
+  attacker controls those fields, can raise severity by up to two levels and
+  cost an analyst time on an unnecessary escalation (never below the rule's
+  level), and a lookup that fails or a host missing from the inventory can
+  leave severity at a level the summary marks as possibly understated.
 
 ### T05 Oversized, deeply nested or malformed input
 

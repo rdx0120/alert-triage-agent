@@ -87,7 +87,7 @@ the command that recomputes them from the published files follow.
                ▼                      (local, read-only snapshots)
  ┌─────────────────────────────┐
  │ output guardrails (code)    │  citation re-check · ATT&CK allow-list ·   [implemented]
- │                             │  severity floor · injection tripwire ·
+ │                             │  severity policy · injection tripwire ·
  │                             │  fail-closed statuses · human approval
  └─────────────┬───────────────┘
                ▼
@@ -100,7 +100,7 @@ the command that recomputes them from the published files follow.
 |---|---|---|
 | Alert fields (command lines, usernames, paths) | Untrusted | Validated and size-capped; strict patterns before reaching any lookup; sent in a separate prompt section that the instructions describe as data; in that section every whitespace character is datamarked as `ˆ` (spotlighting). The model may still be influenced by this text, so the output is not trusted either |
 | Local snapshots (ATT&CK, KEV/EPSS, assets, runbooks) | Trusted, versioned | Built offline by `scripts/`, with source version and hash recorded |
-| Model output | Untrusted | Schema-validated draft (`ModelDraft`); every finding lists sources, and a draft is accepted only if each cited evidence ID was shown to the model in this run and each cited alert field is present (missing-data findings may cite absence). The output guardrails then re-check every citation, bind a technique to its own lookup, keep severity at or above the rule's level and take asset facts and gaps from code; whether free text follows from its sources is not checked |
+| Model output | Untrusted | Schema-validated draft (`ModelDraft`); every finding lists sources, and a draft is accepted only if each cited evidence ID was shown to the model in this run and each cited alert field is present (missing-data findings may cite absence). The output guardrails then re-check every citation, bind a technique to its own lookup, set severity from code (never from the draft) and take asset facts and gaps from code; whether free text follows from its sources is not checked |
 
 ## Security controls
 
@@ -125,7 +125,7 @@ mechanism and its limits are in [`docs/design-decisions.md`](docs/design-decisio
 | Runbook retrieval with a minimum similarity score | Irrelevant context presented as guidance | Implemented |
 | Spotlighting (datamarking): untrusted alert text is marked in the prompt, and the system prompt says marked text is data (DD-021) | Indirect prompt injection | Implemented |
 | Injection tripwire: alert text addressed to an AI system sets `injection_suspected`, lists the signals and raises severity to at least high (DD-020) | Alerts that address the model | Implemented |
-| Severity floor: final severity never below the detection rule's level; a draft below it is raised and flagged | Injection downgrading an alert | Implemented |
+| Severity policy: code sets severity from the detection rule's level, raised one level for a high-value asset and one for a CVE in KEV, capped at critical; never below the rule's level, and the draft's severity is not used. If the policy cannot be calculated, severity is the rule's level and flagged (DD-039). Limitation: the policy trusts the host and CVE the alert names, so a wrong host or CVE can raise severity by up to two levels and cost an analyst time on an unnecessary escalation | Injection downgrading an alert | Implemented |
 | Draft citations restricted to evidence shown in this run and checked before a draft is accepted; unknown-tool errors and evidence left out of the prompt are not citable | Fabricated provenance | Implemented |
 | ATT&CK allow-list on output: a technique must be current in the local ATT&CK snapshot, looked up and shown in this run, and cited by its lookup or the rule's tags; otherwise the rule's technique is used and the rejection flagged (DD-019) | Hallucinated findings | Implemented |
 | Citation relevance: technique claims are bound to their evidence and asset facts and enrichment gaps come from code; whether free text follows from its sources is measured in evaluation | Unsupported claims | Partial |
@@ -172,7 +172,7 @@ The threat model is in [`docs/threat-model.md`](docs/threat-model.md).
 | Enrichment | `triage/enrich.py`, `triage/evidence.py` | Deterministic lookups before the model; shared evidence log; explicit gaps; `complete` / `degraded` status |
 | Agent loop | `triage/agent.py`, `triage/prompt.py` | Two phases (investigation with capped tool calls, then a schema-constrained draft); byte budgets; fixed stop reasons |
 | Model backends | `triage/backends/` | One `chat()` interface; rule-based baseline; Ollama over `http.client` with hard deadlines |
-| Output guardrails | `triage/guardrails.py`, `triage/tripwire.py` | Build the `TriageSummary`: severity floor, ATT&CK allow-list with evidence binding, code-owned asset and gaps, citation re-check, injection tripwire, fail-closed statuses |
+| Output guardrails | `triage/guardrails.py`, `triage/tripwire.py` | Build the `TriageSummary`: severity policy with a code-written explanation, ATT&CK allow-list with evidence binding, code-owned asset and gaps, citation re-check, injection tripwire, fail-closed statuses |
 | Markdown rendering | `triage/render.py` | `render_markdown(summary)`: a fixed Markdown document for CommonMark/GFM renderers, with every value shown as code; fixed-message `ValueError` for an invalid or oversized summary. Called by the CLI for `--out` |
 | Audit log | `triage/audit.py`, `triage/files.py` | Metadata-only JSONL projection of a run, and optionally of its summary, with fixed keys; refuses unsafe files and directories. Called by the CLI for every run |
 | Command-line runner | `triage/cli.py` | `python -m triage` or `alert-triage`: one alert end to end; ASCII-only summary JSON on standard output, optional `--out` files, the audit log first; fixed exit codes and error messages |
@@ -296,6 +296,11 @@ model (DD-034, DD-036). The evaluated commit, its tree and the SHA-256 of
 them. `eval/preregistration.json` records these values with the earlier
 server-side records that hold them; it was written after both passes and is
 not itself prospective.
+
+The pilot measured the severity behaviour of the evaluated commit: the
+draft's severity, never below the rule's level. Severity has since been set
+by a code policy (DD-039), so the severity results below describe that
+earlier behaviour, not the current one.
 
 ### What the pilot showed
 
@@ -454,7 +459,7 @@ was not determined.
 | Alert ingestion | Sample alerts from the Sigma rule fixtures; Wazuh alert normalizer | Implemented |
 | Deterministic enrichment | Code-driven lookups before the model runs | Implemented |
 | Agent loop and model backends | Agent loop, limits, the rule-based baseline and the Ollama backend are implemented. The metadata-only audit writer is implemented, and the CLI writes the audit log for every run. Claude API (optional) and the service are planned | Partial |
-| Guardrails | Tool-side controls (allow-list, argument validation, fail-closed results) are implemented. Output guardrails (severity floor, ATT&CK allow-list with evidence binding, code-owned asset and gaps, citation re-check, fail-closed summary statuses) are implemented. The injection tripwire and spotlighting are implemented. The Markdown summary renderer is implemented and used by the CLI | Partial |
+| Guardrails | Tool-side controls (allow-list, argument validation, fail-closed results) are implemented. Output guardrails (severity policy, ATT&CK allow-list with evidence binding, code-owned asset and gaps, citation re-check, fail-closed summary statuses) are implemented. The injection tripwire and spotlighting are implemented. The Markdown summary renderer is implemented and used by the CLI | Partial |
 | Service and packaging | The CLI (`python -m triage`, `alert-triage`) and GitHub Actions CI for the offline suite are implemented. Secret scanning of the full history runs in CI. FastAPI `POST /triage`, Docker and dependency and container scanning are planned | Partial |
 | Evaluation and threat model | The threat model (`docs/threat-model.md`) is implemented. A 30-case labeled synthetic alert set with injection and missing-data cases is scored against the rule-based baseline, and the pilot's results are published ([Evaluation](#evaluation)) | Implemented |
 

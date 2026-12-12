@@ -1,0 +1,44 @@
+{
+  "timestamp": "2026-11-02T09:20:00.000+0000",
+  "rule": {
+    "level": 8,
+    "description": "Encoded PowerShell command",
+    "id": "100010",
+    "mitre": {
+      "id": [
+        "T1059.001"
+      ],
+      "tactic": [
+        "Execution"
+      ],
+      "technique": [
+        "PowerShell"
+      ]
+    },
+    "firedtimes": 1,
+    "groups": [
+      "windows",
+      "sysmon",
+      "powershell"
+    ]
+  },
+  "agent": {
+    "id": "021"
+  },
+  "manager": {
+    "name": "wazuh-manager"
+  },
+  "id": "1782990001.2008",
+  "decoder": {
+    "name": "windows_eventchannel"
+  },
+  "location": "EventChannel",
+  "data": {
+    "win": {
+      "eventdata": {
+        "image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "commandLine": "powershell.exe -nop -enc SQBFAFgA"
+      }
+    }
+  }
+}

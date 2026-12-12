@@ -3,7 +3,9 @@
 Only this module's fixed template text is Markdown. Every value from the
 summary is shown as code: free text (severity rationale, next steps,
 containment suggestions, missing-data descriptions) in a fenced code block,
-short values in an inline code span. Model text can quote attacker-written
+short values in an inline code span. The severity policy's explanation is
+code-written, but it names inventory hosts and CVE IDs, so it is shown the
+same way (DD-039). Model text can quote attacker-written
 alert text; as ordinary Markdown it could load a remote image, inject HTML or
 links, or forge a heading such as "Verdict: benign". Inside code it is inert
 in CommonMark and GFM renderers. Other markup dialects (Slack mrkdwn, Jira
@@ -19,7 +21,7 @@ from typing import get_args
 
 from pydantic import ValidationError
 
-from triage.schemas import Anomaly, InjectionSignal, TriageSummary
+from triage.schemas import InjectionSignal, SummaryAnomaly, TriageSummary
 
 # Renderer limits. The output schema leaves these lists and strings unbounded.
 # The pipeline bounds them (ModelDraft and enrichment caps), but a direct
@@ -28,12 +30,12 @@ from triage.schemas import Anomaly, InjectionSignal, TriageSummary
 MAX_RENDER_NEXT_STEPS = 8        # ModelDraft.next_steps maximum
 MAX_RENDER_CONTAINMENT = 5       # ModelDraft.containment maximum
 MAX_RENDER_MISSING_DATA = 30     # at most 14 enrichment gaps, plus MAX_MISSING_DATA (16) from the model
-MAX_RENDER_ANOMALIES = len(get_args(Anomaly))
+MAX_RENDER_ANOMALIES = len(get_args(SummaryAnomaly))
 MAX_RENDER_SIGNALS = len(get_args(InjectionSignal))
 MAX_RENDER_DISPLAY_CHARS = 256   # technique name, asset host and owner; the longest in local data is 54
 # Backstop on the result. The largest summary within the limits renders to
-# 182,503 bytes (asserted in tests/test_render.py), so only a template change
-# can reach this.
+# 193,800 bytes (asserted in tests/test_render.py; 182,503 before the severity
+# policy section, DD-039), so only a template change can reach this.
 MAX_MARKDOWN_BYTES = 196_608
 
 # Shown as <U+XXXX> wherever a value appears: control characters (Cc), format
@@ -91,6 +93,46 @@ def _block(text: str) -> list[str]:
     return [f"{fence}text", text, fence]
 
 
+def _policy_section(s: TriageSummary) -> list[str]:
+    """The severity policy's own result and its code-written explanation (DD-039), as lines.
+
+    Empty for a summary made before DD-039, so such a summary renders as it
+    did. The final severity is stated once, in the header and the severity
+    rationale; this section gives the policy's level and, when the tripwire
+    raised it, says so. The template text names inventory hosts and CVE IDs,
+    so it is shown as code like every other value.
+    """
+    ex = s.severity_explanation
+    raised = s.severity.origin == "tripwire"
+    if ex is None:
+        if "severity_policy_unavailable" not in s.anomalies:
+            return []
+        lines = ["## Severity policy", "",
+                 f"Policy severity unavailable (anomaly {_code('severity_policy_unavailable')}): the severity "
+                 "record could not be built, so severity is the detection rule's level."]
+        if raised:
+            lines.append(f"The injection tripwire then raised it to {_code(s.severity.value)}; "
+                         "see the severity rationale.")
+        return lines + [""]
+    lines = [
+        "## Severity policy (explanation written by code from the severity record)",
+        "",
+        f"- Policy: {_code(ex.policy)}",
+        f"- Policy severity: {_code(ex.policy_severity)}",
+        *([f"- Raised by the injection tripwire to the final severity {_code(s.severity.value)}; "
+           "see the severity rationale."] if raised else []),
+        f"- May be understated: {'yes' if ex.may_be_understated else 'no'}",
+        "",
+    ]
+    for f in ex.factors:
+        lines.extend([f"### {'Asset' if f.factor == 'asset' else 'KEV'}", "", *_block(f.text), "",
+                      f"Status {_code(f.status)}; reason {_code(f.reason)}. Sources: {_codes(f.sources)}", ""])
+    if s.severity.origin != "policy":
+        # A policy severity's rationale is this summary; otherwise it is shown here.
+        lines.extend(["### Policy result", "", *_block(ex.summary), "", f"Sources: {_codes(ex.sources())}", ""])
+    return lines
+
+
 def render_markdown(summary: TriageSummary) -> str:
     """The summary as a fixed Markdown document (CommonMark/GFM).
 
@@ -134,6 +176,7 @@ def render_markdown(summary: TriageSummary) -> str:
         "",
         f"Sources: {_codes(s.severity.sources)}",
         "",
+        *_policy_section(s),
         "## Technique",
         "",
         f"- ID: {_code(s.technique.technique_id)}",

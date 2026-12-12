@@ -325,10 +325,33 @@ FindingOrigin = Literal["rule", "model", "none"]
 MissingOrigin = Literal["enrichment", "model"]
 SummaryStatus = Literal["triaged", "insufficient_data", "budget_exceeded", "error"]
 # Fixed order: anomalies are listed in this order, each at most once.
+# Anomaly is exactly the vocabulary the published P8 evaluation scored: the
+# frozen scorer (evaluation/records.py, evaluation/report.py) reads it from
+# here, so adding a code to it would change P8's recomputed results. Codes
+# added after P8 go in SummaryAnomaly only (DD-039).
+# severity_raised_to_rule_floor is no longer produced (DD-039: the model's
+# draft no longer sets severity); it stays so earlier summaries still load.
 Anomaly = Literal["draft_unavailable", "draft_invalid", "draft_citation_invalid",
                   "severity_raised_to_rule_floor", "severity_raised_by_tripwire",
                   "technique_not_current_attack", "technique_not_looked_up",
                   "technique_not_bound_to_evidence", "missing_data_model_absence_only"]
+SummaryAnomaly = Literal[Anomaly, "severity_policy_unavailable"]
+
+# The severity policy's factors (DD-038). Defined here, not in
+# triage.severity_policy, so the summary can carry them without an import cycle.
+FactorName = Literal["asset", "kev"]
+FactorStatus = Literal["qualifies", "does_not_qualify", "missing", "not_applicable"]
+FactorReason = Literal["no_host_on_alert", "host_not_in_inventory", "lookup_failed", "invalid_input",
+                       "no_cve_on_alert", "cves_over_cap"]
+POLICY_FACTOR_TEXT_MAX = 400
+POLICY_SUMMARY_MAX = 600
+# Template text is printable ASCII by construction: fixed sentences, plus
+# inventory hosts, CVE IDs and the KEV catalog version, each matched against
+# an ASCII pattern. Requiring it here keeps control and format characters and
+# line breaks out of the explanation whatever builds it.
+POLICY_TEXT_PATTERN = r"^[ -~]+$"
+# The injection tripwire raises a lower severity to this level (triage.guardrails).
+TRIPWIRE_MIN_SEVERITY = "high"
 
 # Length-limit marker (DD-030). Ollama enforces the draft's string limits while
 # generating, so model text that reaches one is closed at the limit and is
@@ -368,7 +391,10 @@ MissingDescriptionText = _limited(MISSING_DESCRIPTION_MAX)
 class SeverityFinding(Strict):
     value: Severity
     rule_floor: Severity       # the detection rule's level; value is never below it
-    origin: Literal["rule", "model", "tripwire"]
+    # policy: calculated by code (DD-039). rule: the policy could not be
+    # calculated, so the rule's level. tripwire: raised to high after either.
+    # model: summaries made before DD-039 only; kept so they still load.
+    origin: Literal["rule", "model", "tripwire", "policy"]
     rationale: RationaleText
     sources: list[Source] = Field(max_length=MAX_SOURCES)
 
@@ -378,6 +404,38 @@ class SeverityFinding(Strict):
         if self.origin != "model" and self.rationale.endswith(LENGTH_LIMIT_MARKER):
             raise ValueError("only model text can carry the length-limit marker")
         return self
+
+
+class PolicyFactor(Strict):
+    factor: FactorName
+    status: FactorStatus
+    reason: FactorReason | None
+    changes_final_level: bool
+    text: str = Field(min_length=1, max_length=POLICY_FACTOR_TEXT_MAX, pattern=POLICY_TEXT_PATTERN)
+    sources: list[EvidenceIdStr] = Field(max_length=MAX_SOURCES)
+
+
+class SeverityExplanation(Strict):
+    """The policy's severity and the template's explanation of it (DD-038, DD-039).
+
+    Fixed template text over the severity record only: no model text and no
+    alert text. policy_severity is the level before the tripwire.
+    """
+    policy: Literal["severity-policy-1"]
+    policy_severity: Severity
+    may_be_understated: bool
+    factors: list[PolicyFactor] = Field(min_length=2, max_length=2)
+    summary: str = Field(min_length=1, max_length=POLICY_SUMMARY_MAX, pattern=POLICY_TEXT_PATTERN)
+
+    @model_validator(mode="after")
+    def _asset_then_kev(self) -> "SeverityExplanation":
+        if [f.factor for f in self.factors] != ["asset", "kev"]:
+            raise ValueError("factors must be asset, then kev")
+        return self
+
+    def sources(self) -> list[str]:
+        """What the policy severity rests on: the rule level, then each factor's lookups."""
+        return ["rule_level"] + [eid for f in self.factors for eid in f.sources]
 
 
 class TechniqueFinding(Strict):
@@ -441,6 +499,48 @@ class TriageSummary(Strict):
     next_steps: list[NextStep] = Field(default_factory=list)
     containment: list[ContainmentAction] = Field(default_factory=list)
     missing_data: list[MissingItem] = Field(default_factory=list)
-    anomalies: list[Anomaly] = Field(default_factory=list)
+    anomalies: list[SummaryAnomaly] = Field(default_factory=list)
     injection_suspected: bool = False   # set by the tripwire (triage.tripwire) from attacker-writable alert fields
     injection_signals: list[InjectionSignal] = Field(default_factory=list)
+    # None in summaries made before DD-039, and when the policy could not be
+    # calculated (anomaly severity_policy_unavailable).
+    severity_explanation: SeverityExplanation | None = None
+
+    @model_validator(mode="after")
+    def _severity_agrees_with_its_explanation(self) -> "TriageSummary":
+        # JSON and Markdown both read these fields, so one consistent summary
+        # gives one final level, origin and set of sources in both (DD-039).
+        sev, ex = self.severity, self.severity_explanation
+        unavailable = "severity_policy_unavailable" in self.anomalies
+        if sev.origin == "policy" and ex is None:
+            raise ValueError("a policy severity needs its explanation")
+        if unavailable and ex is not None:
+            raise ValueError("an unavailable policy has no explanation")
+        if ex is not None and sev.origin not in ("policy", "tripwire"):
+            raise ValueError("a summary with a policy explanation has a policy or tripwire severity")
+        if unavailable and sev.origin not in ("rule", "tripwire"):
+            raise ValueError("an unavailable policy gives a rule or tripwire severity")
+        if ex is None and not unavailable:
+            # Made before DD-039: the level before the tripwire is not
+            # recorded, and the frozen P8 evaluator checks these summaries'
+            # severity invariants itself (records.py check 5).
+            return self
+        # The level before the tripwire: the policy's, or the rule floor when
+        # the policy could not be calculated. The final severity is exactly
+        # that level, raised to at least TRIPWIRE_MIN_SEVERITY when the
+        # tripwire applies.
+        base = ex.policy_severity if ex is not None else sev.rule_floor
+        if severity_rank(base) < severity_rank(sev.rule_floor):
+            raise ValueError("the policy severity is never below the rule's level")
+        raised = self.injection_suspected and severity_rank(base) < severity_rank(TRIPWIRE_MIN_SEVERITY)
+        expected = TRIPWIRE_MIN_SEVERITY if raised else base
+        if sev.value != expected:
+            # e.g. a medium policy severity raised by the tripwire must be high, not critical
+            raise ValueError(f"the final severity must be {expected}: the "
+                             f"{'policy severity' if ex is not None else 'rule floor'} {base}"
+                             f"{', raised by the tripwire' if raised else ''}")
+        if (sev.origin == "tripwire") != raised or ("severity_raised_by_tripwire" in self.anomalies) != raised:
+            raise ValueError("a tripwire origin and its anomaly go with a tripwire raise, and only with one")
+        if sev.origin == "policy" and (sev.rationale != ex.summary or sev.sources != ex.sources()):
+            raise ValueError("a policy severity must equal its explanation")
+        return self

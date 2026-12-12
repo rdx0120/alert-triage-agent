@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-11-02T09:15:00.000+0000",
+  "rule": {
+    "level": 12,
+    "description": "CVE-2024-38063 affects synthetic-package",
+    "id": "100012",
+    "firedtimes": 1,
+    "groups": [
+      "vulnerability-detector"
+    ]
+  },
+  "agent": {
+    "id": "020",
+    "name": "WS-UNMANAGED-12",
+    "ip": "192.0.2.40"
+  },
+  "manager": {
+    "name": "wazuh-manager"
+  },
+  "id": "1782990001.2010",
+  "decoder": {
+    "name": "json"
+  },
+  "location": "vulnerability-detector",
+  "data": {
+    "vulnerability": {
+      "cve": "CVE-2024-38063",
+      "title": "CVE-2024-38063 affects synthetic-package",
+      "status": "Active",
+      "type": "PACKAGE",
+      "package": {
+        "name": "synthetic-package",
+        "version": "1.0.0"
+      }
+    }
+  }
+}

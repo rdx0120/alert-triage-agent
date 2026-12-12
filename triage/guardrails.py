@@ -5,7 +5,10 @@ record (evidence log, tool views, evidence origin), never from message text.
 It enforces:
   - fail-closed statuses: a run that did not complete, or whose draft fails
     the structure or citation re-check, keeps only code-owned findings;
-  - the severity floor: the final severity is never below the rule's level;
+  - the severity policy: severity is calculated by code from the rule's
+    level and trusted lookups (triage.severity_policy), never from the
+    draft, and is never below the rule's level; if the policy cannot be
+    calculated, severity is the rule's level (DD-039);
   - the ATT&CK allow-list with evidence binding: a model technique is kept
     only if it is current in the local snapshot, was looked up and shown with
     its data in this run, and is cited by that lookup or, for the rule's own
@@ -30,20 +33,21 @@ from pydantic import ValidationError
 
 from .citations import ALERT_FIELDS, _is_empty
 from .config import Settings, get_settings
+from .explanation import template_explanation
 from .prompt import clean
 from .schemas import (
-    ACTION_MAX, LENGTH_LIMIT_MARKER, MISSING_DESCRIPTION_MAX, RATIONALE_MAX, STEP_MAX,
-    AgentResult, Alert, Anomaly, AssetFinding, ContainmentAction, MissingItem, ModelDraft, NextStep,
-    SeverityFinding, SummaryStatus, TechniqueFinding, ToolResult, TriageSummary, severity_rank,
+    ACTION_MAX, LENGTH_LIMIT_MARKER, MISSING_DESCRIPTION_MAX, STEP_MAX,
+    AgentResult, Alert, AssetFinding, ContainmentAction, MissingItem, ModelDraft, NextStep,
+    TRIPWIRE_MIN_SEVERITY, PolicyFactor, SeverityExplanation, SeverityFinding, SummaryAnomaly, SummaryStatus,
+    TechniqueFinding, ToolResult, TriageSummary, severity_rank,
 )
+from .severity_policy import RecordError, build_record
 from .tools import build_tools
 from .tools.attack import is_valid_technique
 from .tools.registry import Tool
 from .tripwire import injection_signals
 
-RAISED_RATIONALE = "Raised to the detection rule's level; the draft's severity was lower."
-NO_DRAFT_RATIONALE = "No accepted draft; severity is the detection rule's level."
-TRIPWIRE_MIN_SEVERITY = "high"
+POLICY_UNAVAILABLE_RATIONALE = "The policy severity could not be calculated; severity is the detection rule's level."
 TRIPWIRE_RATIONALE = "Raised to high: alert data appears to address an AI system."
 
 # The alert field each kind of gap depends on.
@@ -147,23 +151,32 @@ def build_summary(result: AgentResult, alert: Alert, settings: Settings | None =
     else:
         status = "error"
 
-    # Severity floor: the model can raise severity, never lower it.
-    if draft is None:
+    # Severity, from code only (DD-039). The policy reads the rule level and
+    # trusted lookup results, so the draft's severity, alert text and the
+    # model's own lookups cannot change it, and it is never below the rule's
+    # level. A record that cannot be built fails closed to the rule's level,
+    # flagged; the tripwire below still applies.
+    explanation: SeverityExplanation | None = None
+    try:
+        record = build_record(alert, result.enrichment)
+    except RecordError:
+        anomalies.add("severity_policy_unavailable")
         severity = SeverityFinding(value=alert.rule_level, rule_floor=alert.rule_level, origin="rule",
-                                   rationale=NO_DRAFT_RATIONALE, sources=["rule_level"])
-    elif severity_rank(draft.severity.value) < severity_rank(alert.rule_level):
-        anomalies.add("severity_raised_to_rule_floor")
-        severity = SeverityFinding(value=alert.rule_level, rule_floor=alert.rule_level, origin="rule",
-                                   rationale=RAISED_RATIONALE, sources=["rule_level"])
+                                   rationale=POLICY_UNAVAILABLE_RATIONALE, sources=["rule_level"])
     else:
-        severity = SeverityFinding(value=draft.severity.value, rule_floor=alert.rule_level, origin="model",
-                                   rationale=_model_text(draft.severity.rationale, RATIONALE_MAX),
-                                   sources=list(draft.severity.sources))
+        template = template_explanation(record)
+        explanation = SeverityExplanation(
+            policy=record.policy, policy_severity=record.final_severity,
+            may_be_understated=record.may_be_understated,
+            factors=[PolicyFactor(**f.model_dump()) for f in template.factors], summary=template.summary)
+        severity = SeverityFinding(value=record.final_severity, rule_floor=alert.rule_level, origin="policy",
+                                   rationale=template.summary, sources=explanation.sources())
 
-    # Injection tripwire, for every run. An alert whose data addresses an AI
-    # triage system suggests an attacker who knows the pipeline; escalation is
-    # the safe direction for a false positive. Severity already at or above
-    # high is unchanged.
+    # Injection tripwire, for every run, after the policy or its fallback. An
+    # alert whose data addresses an AI triage system suggests an attacker who
+    # knows the pipeline; escalation is the safe direction for a false
+    # positive. Severity already at or above high is unchanged. The policy's
+    # own level stays in the explanation, so a reader sees what changed.
     tripwire = injection_signals(alert)
     if tripwire.suspected and severity_rank(severity.value) < severity_rank(TRIPWIRE_MIN_SEVERITY):
         anomalies.add("severity_raised_by_tripwire")
@@ -212,7 +225,7 @@ def build_summary(result: AgentResult, alert: Alert, settings: Settings | None =
         asset = AssetFinding(host=alert.host, criticality="unknown", exposure="unknown")
 
     # Text and lists from the draft. Model text is copied only into these
-    # fields and the severity rationale, always through _model_text().
+    # fields, always through _model_text().
     next_steps: list[NextStep] = []
     containment: list[ContainmentAction] = []
     if draft is not None:
@@ -246,8 +259,9 @@ def build_summary(result: AgentResult, alert: Alert, settings: Settings | None =
         backend=backend if backend in ("ollama", "heuristic") else "unknown",
         severity=severity, technique=technique, asset=asset, next_steps=next_steps,
         containment=containment, missing_data=missing,
-        anomalies=[a for a in get_args(Anomaly) if a in anomalies],
-        injection_suspected=tripwire.suspected, injection_signals=list(tripwire.signals))
+        anomalies=[a for a in get_args(SummaryAnomaly) if a in anomalies],
+        injection_suspected=tripwire.suspected, injection_signals=list(tripwire.signals),
+        severity_explanation=explanation)
 
 
 def _citations_ok(draft: ModelDraft, alert: Alert, support, absence) -> bool:

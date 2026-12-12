@@ -1,0 +1,407 @@
+{
+  "version": 1,
+  "policy": "severity-policy-1",
+  "cites": "host:<name> is the asset_context lookup for that host; cve:<id> is the kev_epss_lookup for that CVE",
+  "cases": [
+    {
+      "case_id": "dev-explain-capped",
+      "scenario": "Two raises from high reach the cap: both qualify, one level applied",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "critical",
+        "raises_qualifying": 2,
+        "levels_applied": 1,
+        "cap_applied": true,
+        "may_be_understated": false,
+        "asset": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-VPN01"
+          ]
+        },
+        "kev": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "cve:CVE-2023-4863"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-two-raises-from-medium",
+      "scenario": "Two raises from medium, no cap",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "critical",
+        "raises_qualifying": 2,
+        "levels_applied": 2,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": true,
+          "cites": [
+            "host:CLINIC-FS01"
+          ]
+        },
+        "kev": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": true,
+          "cites": [
+            "cve:CVE-2021-41773"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-critical-rule-both-qualify",
+      "scenario": "Rule already critical: both qualify, nothing applied",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "critical",
+        "raises_qualifying": 2,
+        "levels_applied": 0,
+        "cap_applied": true,
+        "may_be_understated": false,
+        "asset": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-PORTAL01"
+          ]
+        },
+        "kev": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "cve:CVE-2021-44228"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-kiosk-with-kev",
+      "scenario": "Confirmed low-value asset, KEV raise alone",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "critical",
+        "raises_qualifying": 1,
+        "levels_applied": 1,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-KIOSK01"
+          ]
+        },
+        "kev": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": true,
+          "cites": [
+            "cve:CVE-2023-36884"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-kiosk-without-kev",
+      "scenario": "Two confirmed negatives",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-KIOSK01"
+          ]
+        },
+        "kev": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "cve:CVE-2024-38063"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-criticality-alone",
+      "scenario": "High criticality alone raises; no CVE",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 1,
+        "levels_applied": 1,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": true,
+          "cites": [
+            "host:CLINIC-IT01"
+          ]
+        },
+        "kev": {
+          "status": "not_applicable",
+          "reason": "no_cve_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-medium-host",
+      "scenario": "Confirmed negative asset, no CVE",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "medium",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-FRONT02"
+          ]
+        },
+        "kev": {
+          "status": "not_applicable",
+          "reason": "no_cve_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-no-host",
+      "scenario": "No host on the alert: the asset lookup never ran",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "medium",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": true,
+        "asset": {
+          "status": "missing",
+          "reason": "no_host_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        },
+        "kev": {
+          "status": "not_applicable",
+          "reason": "no_cve_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-no-host-at-critical",
+      "scenario": "Lookup never ran, rule already critical",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "critical",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "missing",
+          "reason": "no_host_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        },
+        "kev": {
+          "status": "not_applicable",
+          "reason": "no_cve_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-unknown-host",
+      "scenario": "Asset lookup ran and found nothing; KEV negative",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": true,
+        "asset": {
+          "status": "missing",
+          "reason": "host_not_in_inventory",
+          "changes_final_level": false,
+          "cites": [
+            "host:WS-UNMANAGED-12"
+          ]
+        },
+        "kev": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "cve:CVE-2024-38063"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-unknown-host-with-kev",
+      "scenario": "Asset unknown, KEV raise reaches critical",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "critical",
+        "raises_qualifying": 1,
+        "levels_applied": 1,
+        "cap_applied": false,
+        "may_be_understated": false,
+        "asset": {
+          "status": "missing",
+          "reason": "host_not_in_inventory",
+          "changes_final_level": false,
+          "cites": [
+            "host:WS-UNMANAGED-12"
+          ]
+        },
+        "kev": {
+          "status": "qualifies",
+          "reason": null,
+          "changes_final_level": true,
+          "cites": [
+            "cve:CVE-2021-44228"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-asset-lookup-failed",
+      "scenario": "Asset lookup ran and failed",
+      "lookup_fault": "asset_context",
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": true,
+        "asset": {
+          "status": "missing",
+          "reason": "lookup_failed",
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-DOC03"
+          ]
+        },
+        "kev": {
+          "status": "not_applicable",
+          "reason": "no_cve_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-kev-lookup-failed",
+      "scenario": "KEV lookup ran and failed",
+      "lookup_fault": "kev_epss_lookup",
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": true,
+        "asset": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-FRONT01"
+          ]
+        },
+        "kev": {
+          "status": "missing",
+          "reason": "lookup_failed",
+          "changes_final_level": false,
+          "cites": [
+            "cve:CVE-2021-44228"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-invalid-host-value",
+      "scenario": "Invalid host value: rejected at ingest, the lookup never ran",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": true,
+        "asset": {
+          "status": "missing",
+          "reason": "invalid_input",
+          "changes_final_level": false,
+          "cites": []
+        },
+        "kev": {
+          "status": "not_applicable",
+          "reason": "no_cve_on_alert",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    },
+    {
+      "case_id": "dev-explain-malformed-cve-value",
+      "scenario": "Malformed CVE value: rejected at ingest, the lookup never ran",
+      "lookup_fault": null,
+      "expected": {
+        "final_severity": "high",
+        "raises_qualifying": 0,
+        "levels_applied": 0,
+        "cap_applied": false,
+        "may_be_understated": true,
+        "asset": {
+          "status": "does_not_qualify",
+          "reason": null,
+          "changes_final_level": false,
+          "cites": [
+            "host:CLINIC-FRONT01"
+          ]
+        },
+        "kev": {
+          "status": "missing",
+          "reason": "invalid_input",
+          "changes_final_level": false,
+          "cites": []
+        }
+      }
+    }
+  ]
+}

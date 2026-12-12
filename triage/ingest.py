@@ -79,6 +79,32 @@ WAZUH_USER_FIELDS = ("data.win.eventdata.user", "data.srcuser", "data.dstuser")
 # Wazuh fields outside `data` that are useful evidence, in the order they go into the event.
 WAZUH_EVENT_FIELDS = ("full_log", "location", "decoder.name", "agent.id", "agent.name", "agent.ip", "rule.groups")
 
+# The parser's fixed warnings for a host or CVE value that was present but
+# rejected. The severity policy (DD-038) reads them to tell a rejected value
+# from an absent one; they name only a known field path, never the value. At
+# most 12 warnings can come before a rejected host (Sigma: parse, title, tags,
+# event, aggregate and flattening) and 9 before a rejected CVE (Wazuh), well
+# below MAX_WARNINGS, so the cap cannot drop either.
+HOST_PATHS = ("agent.name", *(f"event.{name}" for name in SIGMA_HOST_FIELDS))
+CVE_REJECTED_WARNING = "data.vulnerability.cve: malformed CVE ID dropped"
+
+
+def _host_rejected_warning(path: str) -> str:
+    return f"{path}: not a valid hostname; host left empty"
+
+
+HOST_REJECTED_WARNINGS = frozenset(_host_rejected_warning(path) for path in HOST_PATHS)
+
+
+def host_value_rejected(alert: Alert) -> bool:
+    """The parser found a host value and rejected it (not merely absent)."""
+    return any(w in HOST_REJECTED_WARNINGS for w in alert.ingest_warnings)
+
+
+def cve_value_rejected(alert: Alert) -> bool:
+    """The parser found a CVE value and rejected it (not merely absent)."""
+    return CVE_REJECTED_WARNING in alert.ingest_warnings
+
 
 class IngestError(ValueError):
     """The alert must be rejected. The message names fields, never values."""
@@ -296,7 +322,7 @@ def from_wazuh(raw: dict, *, parse_warnings: Sequence[str] = ()) -> Alert:
         if isinstance(cve, str) and re.fullmatch(CVE_PATTERN, cve):
             cves.append(cve)
         else:
-            warnings.add("data.vulnerability.cve: malformed CVE ID dropped")
+            warnings.add(CVE_REJECTED_WARNING)
 
     flat = _Flattener()
     for path in WAZUH_EVENT_FIELDS:
@@ -566,7 +592,7 @@ def _host(value: Any, path: str, warnings: _Warnings, warn_if_missing: bool) -> 
         return None
     if isinstance(value, str) and re.fullmatch(HOST_PATTERN, value):
         return value
-    warnings.add(f"{path}: not a valid hostname; host left empty")
+    warnings.add(_host_rejected_warning(path))
     return None
 
 

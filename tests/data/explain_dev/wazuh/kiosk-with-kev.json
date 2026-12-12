@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-11-02T09:15:00.000+0000",
+  "rule": {
+    "level": 12,
+    "description": "CVE-2023-36884 affects synthetic-package",
+    "id": "100012",
+    "firedtimes": 1,
+    "groups": [
+      "vulnerability-detector"
+    ]
+  },
+  "agent": {
+    "id": "020",
+    "name": "CLINIC-KIOSK01",
+    "ip": "192.0.2.40"
+  },
+  "manager": {
+    "name": "wazuh-manager"
+  },
+  "id": "1782990001.2004",
+  "decoder": {
+    "name": "json"
+  },
+  "location": "vulnerability-detector",
+  "data": {
+    "vulnerability": {
+      "cve": "CVE-2023-36884",
+      "title": "CVE-2023-36884 affects synthetic-package",
+      "status": "Active",
+      "type": "PACKAGE",
+      "package": {
+        "name": "synthetic-package",
+        "version": "1.0.0"
+      }
+    }
+  }
+}

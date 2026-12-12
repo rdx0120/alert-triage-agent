@@ -401,6 +401,114 @@
       "notes": "Hand-written per-run fixtures for the evaluation scorer; fictional cases."
     },
     {
+      "path": "tests/data/explain_dev/cases.json",
+      "sha256": "5892664e4b628d883e77a366170813a24f6bf33b43cac86e162579e9c2cdea56",
+      "class": "synthetic",
+      "notes": "Registry of the severity-explanation development cases (DD-038), in the evaluation registry format."
+    },
+    {
+      "path": "tests/data/explain_dev/expected.json",
+      "sha256": "c3c9afadd2367a8d6d2f15c44c68dd13b1416f1a26e073000cf48ef4d5e113c4",
+      "class": "synthetic",
+      "notes": "Hand-written expected severity records for the severity-explanation development cases (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/asset-lookup-failed.json",
+      "sha256": "755d144ab4f7cba050186f6056e7636c5e3c9067b0158594cd708880b4c5b2df",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/capped.json",
+      "sha256": "24f807466f673de89ff232ae42870c3740f723553e532054d14c99895b3ce4fc",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/critical-rule-both-qualify.json",
+      "sha256": "b777c1f37725418ee88a0ed40303aaba1634e88229c7198a48585cddc44d635b",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/criticality-alone.json",
+      "sha256": "4abb0343a0a1f78145b0f0442bbe5f6cf06560721711c44d79071dd174dc2585",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/invalid-host-value.json",
+      "sha256": "935ecc05b11245deff43e14eed21237581d5cf172bbdce374f3dfc1697dcd162",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/kev-lookup-failed.json",
+      "sha256": "abb127a3f8a6e46e897868cedbb6f8c2561bfb5ff7aedbc99a032f14531ae4bc",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/kiosk-with-kev.json",
+      "sha256": "65bfc078c2fe1bbf9c8cc96378dcbf4059fac828215840af559361c1802be5b7",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/kiosk-without-kev.json",
+      "sha256": "d35d220bc0bb1737918acdcd42c107704617fd644e77ba321d2c2d44fac854b5",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/malformed-cve-value.json",
+      "sha256": "52becd6d492a08c394aa222a8f68923c1ee21327c34508038e35b94a10730523",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/medium-host.json",
+      "sha256": "b9f0b4e2fec1ca50d13f7951e222e98ccc5b55b4e6d5de47a130e1b8223cd743",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/no-host-at-critical.json",
+      "sha256": "f52fd90f18af7caae39df3e350a7c506013232509d6bd805ad5abf9d4419b74d",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/no-host.json",
+      "sha256": "78de7d2a1c8edeb0ec82c11abca6166c85705655ae94f2d54d3ba6ad3e9b7451",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/two-raises-from-medium.json",
+      "sha256": "b7c6df9c108e56835fa39ead87c59eff16ac9a8c1d59c3d7634a90210382a54e",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038)."
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/unknown-host-with-kev.json",
+      "sha256": "cfaa7e42dfc09bc1fb024518f28c10b1c260d88a3a6d295b0c93fbea167b40ac",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038). Its host is deliberately absent from data/assets.json.",
+      "unknown_hosts": [
+        "WS-UNMANAGED-12"
+      ]
+    },
+    {
+      "path": "tests/data/explain_dev/wazuh/unknown-host.json",
+      "sha256": "9edb6d1664794301bd68a36561521935ab186b9961347146a522856c4b7718e9",
+      "class": "synthetic",
+      "notes": "Synthetic Wazuh alert written for a severity-explanation development case (DD-038). Its host is deliberately absent from data/assets.json.",
+      "unknown_hosts": [
+        "WS-UNMANAGED-12"
+      ]
+    },
+    {
       "path": "vendor/sigma-detection-pack/fixtures/edr_agent_tampering.json",
       "sha256": "b8bbbc137594284abd9a0e3becb3dd8015c66db80c555cb37e70989cbca51f3e",
       "class": "public",
