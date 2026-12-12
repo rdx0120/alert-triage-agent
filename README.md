@@ -333,6 +333,12 @@ python evaluation/scorer.py results --registry eval/cases.json --labels eval/lab
 cmp results-check.json eval/results/results.json
 ```
 
+`evaluation/scorer.py` is the scorer the pilot was scored with, frozen with
+these results. Severity has since been set by the policy (DD-039), so a
+later evaluation uses `evaluation/scorer_v2.py`, which takes the same
+arguments and also counts over-severity raised by the policy and the policy
+fallback (DD-040). Run on the files above, it gives the same counts.
+
 The block below is rendered from `results.json` by `evaluation/report.py`. The
 offline suite recomputes `results.json` and checks that the block equals its
 rendering.
