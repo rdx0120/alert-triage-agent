@@ -592,7 +592,7 @@ tests and CI, no model is loaded at all.
   third-party action is replaced.
 - Controls:
   - [config] `pull_request` only, never `pull_request_target`; a read-only token; no secrets; no stored checkout credentials; actions pinned by commit SHA; no cache or uploaded artifacts (DD-025): `.github/workflows/ci.yml`
-  - [policy] Branch protection and the repository's Actions settings are managed by the owner outside the repository.
+  - [policy] The repository's rules and Actions settings are managed by the owner outside the repository; since 2026-12-12 a ruleset on the default branch requires pull requests and the CI checks (T30).
 - Residual: accepted for the laboratory scope (see
   [Risk acceptance](#risk-acceptance)). The properties hold in the committed workflow
   and were checked in review, but no test checks them, so a later change
@@ -626,7 +626,7 @@ tests and CI, no model is loaded at all.
   - [test] The secret scan's argument list, environment, configuration, ignore format, expected commit count and CI job are fixed, and their fail-closed paths are tested with a fake scanner: `tests/test_secret_scan.py::test_gitleaks_args_are_exact`, `tests/test_secret_scan.py::test_scan_environment_is_exact`, `tests/test_secret_scan.py::test_repository_configuration_is_the_approved_one`, `tests/test_secret_scan.py::test_expected_commits_rows`, `tests/test_secret_scan.py::test_binary_entry_fails_closed`, `tests/test_secret_scan.py::test_secrets_job_is_read_only_and_full_depth`
   - [config] The `secrets` CI job scans every reachable commit, merges included, with gitleaks v8.30.1 verified by SHA-256, after synthetic controls C1 to C14 prove detection, history and merge coverage and that no suppression applies; its commit count must equal one computed independently from git (DD-028): `.github/workflows/ci.yml`, `scripts/secret_scan.py`
   - [policy] Synthetic or public data only, and never secrets, `.env` or `logs/` (`CLAUDE.md`, hard rule 1 and Conventions).
-  - [policy] GitHub secret scanning and push protection are enabled for the repository. They are repository settings the owner manages outside the repository, so no file can show them; their state was read through the GitHub REST API when T30 moved to Partial and is re-read whenever this entry changes.
+  - [policy] A repository ruleset on the default branch requires a pull request, blocks force pushes and deletion, and requires the `secrets (full-history scan)` check and the three `test` checks from GitHub Actions to pass before a merge; it has no bypass actors, so it binds the owner too. GitHub secret scanning and push protection are enabled. These are repository settings the owner manages outside the repository, so no file can show them; their state, and the rules in effect on `main`, were read through the GitHub REST API on 2026-12-12 and are re-read whenever this entry changes.
   - [config] `.gitignore` excludes `.env` and `logs/`: `.gitignore`
 - Residual: real personal data in free text, in names or in forms no rule
   covers is not detected: pattern rules cannot prove that data is synthetic,
@@ -639,14 +639,14 @@ tests and CI, no model is loaded at all.
   already published stays exposed in clones and forks; rotation is the
   remedy. The gate lives in one workflow, so a change that weakens both the
   workflow and its tests is caught only by review (as for T28), and the
-  GitHub-side settings can change outside the repository. The `secrets` job
-  is not a required check and `main` has no branch protection, so a pull
-  request can be merged with a failing scan and a direct push to `main` is
-  scanned only after it lands; making the job required is a pending owner
-  setting. GitHub's generic (non-provider) secret patterns are disabled;
-  GitHub documents them for organization-owned repositories with Secret
-  Protection, so they may not be available to this user-owned repository. Developer machines are not
-  covered. The published evaluation results were scanned with gitleaks and
+  GitHub-side settings can change outside the repository. The required
+  checks run on the pull request's head and do not require the branch to be
+  up to date with `main`, so a change that passes alone is not re-checked
+  against a newer `main` before it merges; the next push to `main` runs every
+  job again. GitHub's generic (non-provider) secret patterns are
+  disabled; GitHub documents them for organization-owned repositories with
+  Secret Protection, so they may not be available to this user-owned
+  repository. Developer machines are not covered. The published evaluation results were scanned with gitleaks and
   these pattern rules before publication; flagged values in model free text
   were redacted, and audit-line digests were withheld. Pattern rules cannot
   show that the remaining text holds no real data. The repository checks
@@ -704,7 +704,7 @@ residuals are listed below.
 | Partial output file after a crash | T24 | Partial | None planned |
 | `embeddings` extra unpinned outside the evaluation host; a lock pins what PyPI served when generated | T27 | Partial | Review of lock changes |
 | Workflow security properties not tested | T28 | Accepted | Workflow-properties test (separate authorization) |
-| Real data in free text or unknown forms not detected; history checked for secrets only; provenance rests on review; scan not yet a required check | T30 | Partial | Required `secrets` check and generic secret patterns (owner settings); review; evaluation outputs get their own checks before they are committed |
+| Real data in free text or unknown forms not detected; history checked for secrets only; provenance rests on review | T30 | Partial | Review; evaluation outputs get their own checks before they are committed |
 | Interrupted append blocks later runs | T26 | Accepted | Manual repair |
 | Non-CommonMark renderers | T15 | Partial | None planned |
 | Lone surrogates in model tool arguments make `AgentResult.model_dump_json()` raise; the CLI never calls it | - | Accepted | Fix with the service |
