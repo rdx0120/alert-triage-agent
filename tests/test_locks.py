@@ -5,7 +5,9 @@ Three files, each installed from exactly one index: requirements/eval-pip.lock
 requirements/eval.lock (PyPI). They pin the exact set that passed the
 real-model tests. These tests keep them hash-pinned, single-purpose and in
 step with requirements/eval.in and with CI's requirements/ci.lock; they do
-not download anything.
+not download anything. The last section checks that CI, the README's
+developer install and the contributor guide install only from the
+hash-pinned requirements/ci.lock (T27).
 """
 
 import re
@@ -140,3 +142,63 @@ def test_packages_shared_with_ci_lock_are_identical():
         assert evaluation[package] == ci[package], package
     # Everything CI installs on the host is in the evaluation environment too.
     assert set(ci) <= set(evaluation)
+
+
+# --- The developer and CI install (T27) -------------------------------------------------------------
+
+LOCKED_INSTALL = ("python -m pip install --require-hashes --no-deps -r requirements/ci.lock",
+                  "python -m pip install --no-deps --no-build-isolation -e .")
+# The one documented install that is not hash-pinned: the optional embeddings
+# extra on platforms other than the evaluation host, stated as such.
+UNPINNED_EMBEDDINGS = ("pip install torch --index-url https://download.pytorch.org/whl/cpu",
+                       'pip install -e ".[dev,embeddings]"')
+
+
+def _pip_lines(text: str) -> list[str]:
+    return [line.strip().removeprefix("run:").strip() for line in text.splitlines()
+            if re.search(r"(^|\s)(python -m )?pip install ", line.strip().removeprefix("run:").strip())]
+
+
+def test_ci_installs_only_the_hash_pinned_lock():
+    """CI installs a package from anywhere but ci.lock, without --require-hashes, or lets pip resolve."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert _pip_lines(workflow) == list(LOCKED_INSTALL)
+    assert "uv " not in workflow and "pipx" not in workflow
+
+
+def test_the_readme_developer_install_is_the_locked_one():
+    """The README recommends an install that resolves current versions, or puts an unpinned one first."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n## Installation\n", 1)[1].split("\n## ", 1)[0]
+    assert _pip_lines(section) == list(LOCKED_INSTALL) + list(UNPINNED_EMBEDDINGS)
+    first_block = section.split("```bash\n", 1)[1].split("```", 1)[0]
+    assert _pip_lines(first_block) == list(LOCKED_INSTALL) and "python -m pip check" in first_block
+    unpinned_at = section.index(UNPINNED_EMBEDDINGS[0])
+    assert "is not hash-pinned" in section[:unpinned_at]
+    assert _pip_lines(readme) == _pip_lines(section)   # no other install command elsewhere in the README
+
+
+def test_the_contributor_guide_uses_the_locked_install():
+    guide = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    assert _pip_lines(guide) == list(LOCKED_INSTALL)
+
+
+def test_every_ci_requirement_is_an_exact_hashed_pin():
+    """A ci.lock requirement is not name==version or has no hash, so pip would refuse it or guess."""
+    found = entries("ci.lock")
+    assert found
+    for requirement, hashes, _ in found:
+        assert PIN.fullmatch(requirement), f"ci.lock: {requirement[:60]}"
+        assert hashes, f"ci.lock: {requirement} has no hash"
+        assert not requirement.startswith("-") and "://" not in requirement and " @ " not in requirement
+
+
+def test_ci_lock_covers_every_declared_dependency():
+    """A dependency of the project, its dev extra or its build backend is missing from ci.lock, so the
+    locked install would fail or --no-deps would leave it out."""
+    import tomllib
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = (project["project"]["dependencies"] + project["project"]["optional-dependencies"]["dev"]
+                + project["build-system"]["requires"])
+    names = {canonicalize_name(re.split(r"[<>=!~;\[ ]", d, maxsplit=1)[0]) for d in declared}
+    assert names <= set(pins("ci.lock")), sorted(names - set(pins("ci.lock")))

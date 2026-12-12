@@ -149,10 +149,15 @@ The threat model is in [`docs/threat-model.md`](docs/threat-model.md).
 - **What is checked:** `tests/test_threat_model.py` checks the document's
   structure, that every cited test and path exists and that every framework
   identifier is a known one. It does not check that a control works.
-- **Open:** the KEV snapshot is built from a moving upstream source without
-  hash verification (T18), and the developer install is not hash-pinned
-  (T27).
+- **Open:** none.
 - **Partial:**
+  - poisoned reference data (T18): the KEV snapshot is built from one
+    upstream commit with its source hash verified and recorded, but
+    snapshots and runbooks are not verified when loaded and EPSS has no hash
+    to check;
+  - compromised dependencies (T27): CI and the developer install use the
+    hash-pinned lock, but the optional `embeddings` extra is pinned only on
+    the evaluation host's platform;
   - committed secrets and real data (T30): every reachable commit is scanned
     for secrets and data-bearing files are checked and declared (DD-028), but
     pattern rules cannot prove that free text holds no real personal data,
@@ -196,11 +201,23 @@ git clone https://github.com/rdx0120/alert-triage-agent.git
 cd alert-triage-agent
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"              # add ,embeddings for semantic runbook search
+python -m pip install --require-hashes --no-deps -r requirements/ci.lock
+python -m pip install --no-deps --no-build-isolation -e .
+python -m pip check
 ```
 
-On Linux without an NVIDIA GPU, install the CPU-only PyTorch build before the
-`embeddings` extra; otherwise pip pulls several GB of CUDA libraries you won't use:
+This is the install CI uses. Every package, the build backend included, is
+pinned by version and SHA-256, so pip installs only the files that were
+reviewed and tested. It covers the CLI and the offline test suite. Without
+the optional embedding model, set `TRIAGE_EMBEDDER=hashing`, the offline
+stand-in for runbook search.
+
+For semantic runbook search, the `embeddings` extra adds sentence-transformers
+and PyTorch. On CPython 3.12 on Linux x86_64, install it hash-pinned from the
+evaluation host's locks in a fresh virtual environment
+([`docs/development.md`](docs/development.md#evaluation-host)). Elsewhere it
+is not hash-pinned; after the commands above, install the CPU-only PyTorch
+build first, or pip pulls several GB of CUDA libraries you won't use:
 
 ```bash
 pip install torch --index-url https://download.pytorch.org/whl/cpu

@@ -2,6 +2,12 @@
  "meta": {
   "kev_catalog_version": "2026.10.14",
   "kev_count": 1745,
+  "kev_source": {
+   "repository": "cisagov/kev-data",
+   "commit": "7606917390b43dc02b251d88dbceed6296a919fc",
+   "path": "known_exploited_vulnerabilities.json",
+   "sha256": "47b463a136b8e0956756cfbcdbc2e4b4ccb60c96b4ca7a1ca9f507817cc83045"
+  },
   "epss_date": "2026-10-14",
   "built_at": "2026-10-15T01:47:15+00:00"
  },

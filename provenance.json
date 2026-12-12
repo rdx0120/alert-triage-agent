@@ -38,9 +38,9 @@
     },
     {
       "path": "data/kev_epss_snapshot.json",
-      "sha256": "e676282f64d69be40cbb75b15cb503e25728400cce04c862741b1a37b3165aa8",
+      "sha256": "3cdbc3b0eb6521de03512c543c2bb844c904852ddced87fc83410b2768549575",
       "class": "public",
-      "source": "CISA KEV catalog 2026.10.14 and FIRST EPSS 2026-10-14, built by scripts/build_kev_epss.py"
+      "source": "CISA KEV catalog 2026.10.14 from cisagov/kev-data commit 7606917390b43dc02b251d88dbceed6296a919fc (known_exploited_vulnerabilities.json, SHA-256 47b463a136b8e0956756cfbcdbc2e4b4ccb60c96b4ca7a1ca9f507817cc83045) and FIRST EPSS 2026-10-14, built by scripts/build_kev_epss.py"
     },
     {
       "path": "eval/cases.json",
