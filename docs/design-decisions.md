@@ -1696,3 +1696,43 @@ for byte.
 - **There are now two scorers.** A future evaluation must register
   `scorer_v2` and its four source files in its own freeze. A change to
   `scorer_v2` has no effect on P8.
+
+## DD-041: The KEV source is a verified upstream commit, and developers install from the lock
+
+**Context.** Two threats were still Open in the threat model. For T18, the
+KEV builder read the moving `develop` branch of `cisagov/kev-data` and
+recorded the catalog version but no hash of what it read. Since DD-039, KEV
+membership raises severity. For T27, CI installed from the hash-pinned
+`requirements/ci.lock`, but the README's developer install resolved current
+versions without hashes, and no test kept CI on the lock.
+
+**Decision.**
+- **KEV is read at one commit.** `scripts/build_kev_epss.py` takes
+  `--kev-commit`, a full 40-character SHA, and refuses a branch name or a
+  partial SHA. It also takes `--kev-sha256` and refuses source bytes with any
+  other hash, or whose count disagrees with their vulnerability list. The
+  snapshot's `meta.kev_source` records the repository, commit, path and
+  hash, and so does its `provenance.json` entry.
+- **A snapshot can be checked against its source.** `--check` compares a
+  snapshot with a downloaded copy of the file it names: hash, catalog
+  version, count and every KEV entry. The committed snapshot for catalog
+  2026.10.14 was checked this way against commit
+  `7606917390b43dc02b251d88dbceed6296a919fc` and matched entry for entry.
+  Only `meta` gained the source record; no entry changed.
+- **Developers install from the lock.** The README's developer install is
+  now CI's: `requirements/ci.lock` with `--require-hashes --no-deps`, then
+  the project without build isolation. Tests keep CI, the README and the
+  contributor guide on that install, and keep the lock exact, hashed and
+  complete for the declared dependencies.
+
+**Consequences.**
+- **T18 and T27 move from Open to Partial.**
+  - The KEV check needs the downloaded source, so it is run by hand when the
+    snapshot changes, not in CI.
+  - EPSS comes from an API with no hash to check; no rule uses it.
+  - Snapshots and runbooks are still not verified when loaded.
+  - The optional `embeddings` extra is hash-pinned only on the evaluation
+    host's platform; elsewhere the README installs it unpinned and says so.
+- **Unchanged:** the KEV tool's output and evidence IDs are unchanged
+  because it reads only the catalog version from `meta`, and P8's evidence
+  and results are untouched.

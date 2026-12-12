@@ -222,7 +222,8 @@ MUTATIONS = {
     "misspelled cited path": ("`vendor/sigma-detection-pack/SOURCE.md`", "`vendor/sigma-detection-pack/SOURCES.md`"),
     "llm id without a year": ("LLM01:2026; Agentic", "LLM01; Agentic"),
     "llm 2025 id in the register": ("- Frameworks: LLM06:2026; ATLAS 2026.09: AML.T0029", "- Frameworks: LLM10:2025; ATLAS 2026.09: AML.T0029"),
-    "two status lines": ("- Status: Open\n", "- Status: Open\n- Status: Open\n"),
+    # No threat is Open any more (T18 and T27 are Partial), so the mutation duplicates an Accepted line.
+    "two status lines": ("- Status: Accepted\n", "- Status: Accepted\n- Status: Accepted\n"),
     "test control without its citation": (": `tests/test_audit_files.py::test_log_ending_without_newline_refused`", ""),
 }
 

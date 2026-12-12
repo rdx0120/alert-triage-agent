@@ -417,7 +417,7 @@ tests and CI, no model is loaded at all.
 
 ### T18 Poisoned snapshot or runbook
 
-- Status: Open
+- Status: Partial
 - Boundary: TB5. Elements: D1, D2, P5. STRIDE: Tampering.
 - Frameworks: LLM05:2026, LLM09:2026; Agentic 2026: ASI04, ASI06; ATLAS 2026.09: AML.T0070, AML.T0010.002
 - Threat: a compromised upstream source, or a malicious change, puts false
@@ -425,23 +425,28 @@ tests and CI, no model is loaded at all.
   snapshots or runbooks, which the model then reads as trusted context.
 - Controls:
   - [policy] Snapshots are rebuilt offline by `scripts/` and committed with their source version; the ATT&CK builder records the source file's SHA-256: `scripts/build_attack_subset.py`, `scripts/build_kev_epss.py`
+  - [test] The KEV builder reads one upstream commit, never a branch, refuses source bytes whose SHA-256 differs from the one given, and records the repository, commit, path and hash in the snapshot: `tests/test_kev_snapshot.py::test_a_branch_or_partial_commit_is_refused`, `tests/test_kev_snapshot.py::test_an_unverified_source_is_refused`, `tests/test_kev_snapshot.py::test_a_build_with_the_wrong_hash_writes_nothing`, `tests/test_kev_snapshot.py::test_a_fetch_reads_only_the_pinned_commit`
+  - [test] The committed snapshot names its pinned source, and its provenance entry names the same commit and hash; `--check` reports any difference between a snapshot and the source file it names: `tests/test_kev_snapshot.py::test_the_committed_snapshot_names_a_pinned_source`, `tests/test_kev_snapshot.py::test_the_provenance_entry_names_the_same_source`, `tests/test_kev_snapshot.py::test_a_snapshot_that_differs_from_its_source_is_reported`
   - [policy] The vendored rules and runbooks are pinned to a commit and never edited by hand (`CLAUDE.md`): `vendor/sigma-detection-pack/SOURCE.md`
   - [test] Vendored rule tags and runbook headers must be current ATT&CK IDs, and the Sigma samples must match their generator: `tests/test_vendor_rules.py::test_rule_tags_are_current_attack_ids`, `tests/test_vendor_rules.py::test_runbook_attack_headers_are_current_ids`, `tests/test_samples.py::test_sigma_samples_match_generator`
   - [test] Trusted sections are deliberately not datamarked: `tests/test_prompt.py::test_metadata_and_enrichment_are_not_datamarked`
-- Residual: open. Integrity rests on review of the pull request that
-  changes the data; nothing verifies a snapshot or runbook when it is loaded,
-  runbook text is not datamarked, and the tripwire does not scan it. Since
-  DD-031 the top runbook's triage steps reach the model whole. The detail
-  lookup reads only regular files, but the runbook index still follows a
-  symlink in an operator's own runbook directory. The
-  tests above catch stale identifiers, not injected text. The KEV builder
-  reads the moving upstream `develop` branch and records the catalog version
-  but no source hash, and review of a large data diff is a weak check. A
-  false KEV or EPSS value changes only what the model reads, because no
-  guardrail uses it, but this is a real supply-chain exposure and is not
-  accepted. Planned fix, separately authorized: build from a pinned upstream
-  revision, verify the source file's hash, and keep every data update a
-  reviewed pull request.
+- Residual: the KEV source is pinned and verified. The committed snapshot
+  (catalog 2026.10.14) was checked with `--check` against
+  `cisagov/kev-data` commit `7606917390b43dc02b251d88dbceed6296a919fc`, and
+  every KEV entry matched; that check needs the downloaded source and is
+  run by hand when the snapshot changes, not in CI. KEV membership now
+  raises severity (DD-039), so a false entry would raise a level and a
+  removed one would leave a level unraised. EPSS comes from an API with no
+  hash to check; no guardrail or severity rule uses it, but the model reads
+  it. Nothing verifies a snapshot or runbook when it is loaded, so an
+  operator's own data directory is trusted as given. Runbook text is not
+  datamarked, and the tripwire does not scan it. Since DD-031 the top
+  runbook's triage steps reach the model whole. The detail lookup reads only
+  regular files, but the runbook index still follows a symlink in an
+  operator's own runbook directory. The identifier tests catch stale IDs,
+  not injected text. Integrity of the vendored runbooks and the ATT&CK
+  subset still rests on their pinned source and on review of the pull
+  request that changes them.
 
 ### T19 Irrelevant runbook text shown as guidance
 
@@ -559,21 +564,23 @@ tests and CI, no model is loaded at all.
 
 ### T27 Compromised Python dependency
 
-- Status: Open
+- Status: Partial
 - Boundary: TB5. Elements: D6. STRIDE: Tampering.
 - Frameworks: LLM04:2026; Agentic 2026: ASI04; ATLAS 2026.09: AML.T0010.001
 - Threat: a malicious or substituted package version runs inside the
   project, in CI or on a developer machine.
 - Controls:
   - [config] CI installs only the hash-pinned lock with `--require-hashes`, then runs `pip check` (DD-025): `requirements/ci.lock`, `.github/workflows/ci.yml`
-- Residual: open. CI is hash-pinned, but no test checks that the workflow
-  keeps using the lock, and the README developer install
-  (`pip install -e ".[dev]"`) resolves current versions at install time
-  without hashes. The developer-machine exposure is not accepted. Planned
-  fix, separately authorized: make the hash-pinned locked install the
-  recommended developer workflow in the README, not an optional alternative.
-  CI also downloads one binary outside the lock: gitleaks v8.30.1 for the
-  `secrets` job (DD-028), checked against a SHA-256 taken from that
+  - [test] CI, the README's developer install and the contributor guide install only from `requirements/ci.lock`, with `--require-hashes --no-deps` and the project without build isolation: `tests/test_locks.py::test_ci_installs_only_the_hash_pinned_lock`, `tests/test_locks.py::test_the_readme_developer_install_is_the_locked_one`, `tests/test_locks.py::test_the_contributor_guide_uses_the_locked_install`
+  - [test] Every requirement in the lock is an exact pin with a hash, and the lock covers every declared dependency and the build backend: `tests/test_locks.py::test_every_ci_requirement_is_an_exact_hashed_pin`, `tests/test_locks.py::test_ci_lock_covers_every_declared_dependency`
+  - [test] The evaluation host installs from three hash-pinned, single-index locks (DD-032): `tests/test_locks.py::test_every_evaluation_requirement_is_an_exact_hashed_pin`, `tests/test_locks.py::test_documented_install_names_one_index`
+- Residual: the optional `embeddings` extra (sentence-transformers and
+  PyTorch) is hash-pinned only for the evaluation host, CPython 3.12 on
+  Linux x86_64; on other platforms the README installs it unpinned and says
+  so. A lock pins what PyPI served when it was generated, so a package that
+  was already malicious then is pinned too; review of a lock change is the
+  check. CI also downloads one binary outside the lock: gitleaks v8.30.1 for
+  the `secrets` job (DD-028), checked against a SHA-256 taken from that
   release's checksums file and run only in that job, with a read-only token.
 
 ### T28 CI takeover from a pull request
@@ -637,7 +644,8 @@ tests and CI, no model is loaded at all.
   request can be merged with a failing scan and a direct push to `main` is
   scanned only after it lands; making the job required is a pending owner
   setting. GitHub's generic (non-provider) secret patterns are disabled;
-  enabling them is a pending owner setting. Developer machines are not
+  GitHub documents them for organization-owned repositories with Secret
+  Protection, so they may not be available to this user-owned repository. Developer machines are not
   covered. The published evaluation results were scanned with gitleaks and
   these pattern rules before publication; flagged values in model free text
   were redacted, and audit-line digests were withheld. Pattern rules cannot
@@ -675,9 +683,10 @@ for an accepted vulnerability.
 | - | Latent defect, not reachable today | Lone surrogates in model tool arguments make `AgentResult.model_dump_json()` raise | No code path calls it today; it is to be fixed in the service milestone, whose code will call it |
 | - | Platform limitation that fails closed | Windows runs without an audit log or `--out` | The CLI refuses those options there rather than write unsafely, and the README says so |
 
-Not accepted, and Open: T18 (unpinned, unverified KEV source and unverified
-reference data) and T27 (unpinned developer install). T30 (real or sensitive
-data committed) is Partial, not accepted: its residuals are listed below.
+No threat is Open. T18 (reference data not verified on load; EPSS
+unverifiable), T27 (embeddings extra unpinned outside the evaluation host)
+and T30 (real or sensitive data committed) are Partial, not accepted: their
+residuals are listed below.
 
 ## Residual risks and open findings
 
@@ -690,10 +699,10 @@ data committed) is Partial, not accepted: its residuals are listed below.
 | Severity protected, narrative not | T04 | Partial | Evaluation set |
 | Plain http to the model server; no untrusted-certificate test | T10 | Partial | Revisit if the model server leaves the host |
 | Runbook threshold not calibrated | T19 | Partial | Evaluation |
-| KEV source unpinned and unverified; snapshots and runbooks not checked on load; runbook text not datamarked | T18 | Open | Pinned upstream revision, verified source hash, reviewed data updates (separate authorization) |
+| Snapshots and runbooks not checked on load; EPSS unverifiable; runbook text not datamarked; the KEV `--check` run by hand | T18 | Partial | Reviewed data updates; `--check` on every KEV snapshot change |
 | Audit log not tamper-evident | T22 | Partial | Revisit with the service |
 | Partial output file after a crash | T24 | Partial | None planned |
-| Developer install not hash-pinned; CI use of the lock not tested | T27 | Open | Locked install as the recommended developer workflow (separate authorization) |
+| `embeddings` extra unpinned outside the evaluation host; a lock pins what PyPI served when generated | T27 | Partial | Review of lock changes |
 | Workflow security properties not tested | T28 | Accepted | Workflow-properties test (separate authorization) |
 | Real data in free text or unknown forms not detected; history checked for secrets only; provenance rests on review; scan not yet a required check | T30 | Partial | Required `secrets` check and generic secret patterns (owner settings); review; evaluation outputs get their own checks before they are committed |
 | Interrupted append blocks later runs | T26 | Accepted | Manual repair |

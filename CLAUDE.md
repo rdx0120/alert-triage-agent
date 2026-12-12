@@ -37,7 +37,8 @@ repository. Human contributors should follow the same rules. Project overview:
 
 ## Commands
 ```bash
-pip install -e ".[dev]"     # add ,embeddings for semantic runbook search
+python -m pip install --require-hashes --no-deps -r requirements/ci.lock
+python -m pip install --no-deps --no-build-isolation -e .
 python -m pytest            # offline suite
 python -m pytest -m slow    # real embedding model
 ```

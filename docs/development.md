@@ -24,15 +24,18 @@ python -m pip check
 other index can take part. The evaluation clone has no git remote, so
 `pip freeze` lists the project as `-e <clone>` instead of naming a commit;
 the commit evaluated is recorded with each pass (DD-034). On other
-platforms, use the README's [installation instructions](../README.md#installation);
-they are not pinned. To change a version, edit `requirements/eval.in`,
+platforms, use the README's [installation instructions](../README.md#installation):
+the base install is hash-pinned by `requirements/ci.lock`, and the
+`embeddings` extra is not pinned there. To change a version, edit `requirements/eval.in`,
 regenerate `requirements/eval.lock` with the command in its header, take a
 changed torch or pip hash from its index's published SHA-256, and rerun
 `python -m pytest -m slow` on the evaluation host.
 
 ## Dependency locks
 
-CI installs only the hash-pinned `requirements/ci.lock`. After changing
+CI and the README's developer install use only the hash-pinned
+`requirements/ci.lock`, and `tests/test_locks.py` checks that both keep
+doing so. After changing
 dependencies in `pyproject.toml`, regenerate the lock with
 [uv](https://docs.astral.sh/uv/), a tool used only for this step, not a
 project dependency:
@@ -59,6 +62,23 @@ data file, update its `sha256` there; after regenerating the Sigma samples,
 Refresh the threat-intelligence snapshots:
 
 ```bash
-python scripts/build_kev_epss.py data/kev_epss_snapshot.json
+python scripts/build_kev_epss.py data/kev_epss_snapshot.json --kev-commit <commit> --kev-sha256 <sha256>
 python scripts/build_attack_subset.py <enterprise-attack.json> data/attack_techniques.json --release v20.0
 ```
+
+The KEV builder reads `known_exploited_vulnerabilities.json` at one commit
+of [cisagov/kev-data](https://github.com/cisagov/kev-data), never a branch,
+and refuses it unless its SHA-256 equals `--kev-sha256`. Take both values
+from the commit you have reviewed, for example with
+`git show <commit>:known_exploited_vulnerabilities.json | sha256sum` in a
+clone of that repository. The snapshot records the repository, commit, path
+and hash, and the change to `data/` and `provenance.json` is a reviewed pull
+request. To verify a snapshot against the source it names, download that
+file at that commit and run:
+
+```bash
+python scripts/build_kev_epss.py --check data/kev_epss_snapshot.json --kev-file known_exploited_vulnerabilities.json
+```
+
+It checks the hash, the catalog version and count, and every KEV entry. EPSS
+comes from the FIRST API, which publishes no hash to check.
