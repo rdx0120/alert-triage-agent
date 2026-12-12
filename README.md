@@ -175,9 +175,9 @@ The threat model is in [`docs/threat-model.md`](docs/threat-model.md).
     hash-pinned lock, but the optional `embeddings` extra is pinned only on
     the evaluation host's platform;
   - committed secrets and real data (T30): every reachable commit is scanned
-    for secrets and data-bearing files are checked and declared (DD-028), but
-    pattern rules cannot prove that free text holds no real personal data,
-    and the scan is not yet a required check;
+    for secrets, the scan and the tests are required checks on `main`, and
+    data-bearing files are checked and declared (DD-028), but pattern rules
+    cannot prove that free text holds no real personal data;
   - the embedding model is pinned and loaded offline (T20), but the real
     libraries are checked by a manual slow test, not in CI.
 - **Accepted risks** are accepted at laboratory level only, not as a
