@@ -35,6 +35,27 @@ making it easy to check where its conclusions came from.
 That's the part I cared about most. If the model flags something, I want to be
 able to follow it back to the evidence and decide for myself.
 
+## What I learned
+
+One question I wanted to answer was whether a local model could make better
+severity decisions than a simple set of rules.
+
+In the [30-case synthetic evaluation](#evaluation), Qwen3.5 9B and the
+rule-based baseline matched the expected severity at the same rate (27 of 57
+and 9 of 19 scored runs). The model underestimated severity in 21 of 57
+runs, the same rate as the baseline (7 of 19). Its prompt gave no explicit
+severity policy, and every valid draft retained the detection rule's level.
+
+That finding helped shape the current design. Severity is now calculated in
+code from the rule's level, asset context and known exploitation data
+([DD-039](docs/design-decisions.md#dd-039-the-summarys-severity-is-the-policys-explained-by-the-template-then-the-tripwire)).
+
+The injection tests revealed another limitation. All 12 downgrade attempts
+reached their target, but so did their clean counterparts. I couldn't
+attribute the outcome to the injection.
+
+These results predate the current severity policy.
+
 ## A five-minute tour
 
 **1. Follow one Wazuh alert.** The [walkthrough](docs/walkthrough.md) runs
@@ -71,10 +92,6 @@ checked line by line (DD-039). A model is still useful for the parts that
 need reading rather than arithmetic, such as proposing a technique or next
 steps from the alert and runbooks, and those parts stay labelled as model
 output and bound to their evidence.
-
-**4. See what the pilot showed.** [Two findings](#what-the-pilot-showed)
-from the 30-case evaluation pilot come first; the full measured tables and
-the command that recomputes them from the published files follow.
 
 ## Architecture
 
